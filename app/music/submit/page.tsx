@@ -311,6 +311,11 @@ export default function MusicSubmissionPage() {
           <Link href="/music" className="rounded-xl border border-white/15 px-4 py-2 text-sm hover:bg-white/5">Back to Music</Link>
         </div>
 
+        <section className="mb-5 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+          <h2 className="text-lg font-semibold">Working on an album, EP or beat pack?</h2>
+          <p className="mt-2 text-sm text-neutral-300">Create an ordered private project and upload each master. Requesting a future project quote does not charge you or create a contract.</p>
+          <Link href="/music/projects" className="mt-3 inline-block rounded-lg border border-neonCyan/40 px-4 py-2 text-sm text-neonCyan">Open Creator Studio</Link>
+        </section>
         <section className="mb-5 grid gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:grid-cols-2">
           <div>
             <h2 className="font-semibold text-neonCyan">Music submission · Free</h2>
@@ -342,7 +347,7 @@ export default function MusicSubmissionPage() {
                 </label>
                 <label className={labelClass}>Submission type
                   <select value={submissionType} onChange={(event) => setSubmissionType(event.target.value)} className={inputClass}>
-                    <option value="single">Single</option><option value="ep">EP</option><option value="album">Album</option><option value="demo">Demo</option><option value="other">Other</option>
+                    <option value="single">Single</option><option value="demo">Demo</option><option value="other">Other</option>
                   </select>
                 </label>
                 <label className={labelClass}>Genre

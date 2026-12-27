@@ -6,6 +6,7 @@ import Image from 'next/image';
 import { usePlayer } from '@/context/PlayerContext';
 import { matchesTrack, readSavedTracks, SAVED_TRACKS_KEY, shuffledTracks } from '@/lib/musicLibrary';
 import type { Track } from '@/lib/tracks';
+import {catalogueArtists,catalogueReleases,trackReleaseKey} from '@/lib/musicDiscovery';
 import styles from './MusicHub.module.css';
 
 function Cover({ track }: { track: Track }) {
@@ -21,6 +22,8 @@ export default function MusicHub({ listening = false }: { listening?: boolean })
   const [query, setQuery] = useState('');
   const [saved, setSaved] = useState<string[]>([]);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [releaseKey,setReleaseKey]=useState('');
+  const [artistFilter,setArtistFilter]=useState('');
   const [focusId, setFocusId] = useState('');
   const [feedback, setFeedback] = useState('');
   const [manualLink, setManualLink] = useState('');
@@ -59,7 +62,7 @@ export default function MusicHub({ listening = false }: { listening?: boolean })
       if (!tracks.some(t => t.id === id)) return;
       setFocusId(id);
       setQuery('');
-      setFavoritesOnly(false);
+      setFavoritesOnly(false);setReleaseKey('');setArtistFilter('');
       requestAnimationFrame(() => document.getElementById('track-' + id)?.focus({ preventScroll: true }));
     }
     followLink();
@@ -91,7 +94,11 @@ export default function MusicHub({ listening = false }: { listening?: boolean })
     }
   }
 
-  const visible = tracks.filter(t => (!favoritesOnly || saved.includes(t.id)) && matchesTrack(t, query));
+  const releases=catalogueReleases(tracks);
+  const artists=catalogueArtists(tracks);
+  const selectedRelease=releases.find(release=>release.key===releaseKey);
+  const catalogue=selectedRelease?selectedRelease.tracks:tracks;
+  const visible = catalogue.filter(t => (!favoritesOnly || saved.includes(t.id)) && (!artistFilter||t.artist?.trim()===artistFilter) && matchesTrack(t, query));
   const lead = visible.find(t => t.id === focusId) ?? visible.find(t => t.id === currentTrack?.id)
     ?? visible.find(t => t.featured) ?? visible[0];
   const playingLead = lead && currentTrack?.id === lead.id && isPlaying;
@@ -139,6 +146,12 @@ export default function MusicHub({ listening = false }: { listening?: boolean })
             <button aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(true)}>Saved · {savedCount}</button>
             <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Track, artist, album or genre" aria-label="Search releases" />
           </div>
+          {status==='ready'&&tracks.length>0&&<div className={styles.discovery}>
+            <label>Artist<select aria-label="Filter by artist" value={artistFilter} onChange={e=>{setArtistFilter(e.target.value);setReleaseKey('');}}><option value="">All artists</option>{artists.map(artist=><option key={artist} value={artist}>{artist}</option>)}</select></label>
+            <label>Release<select aria-label="Filter by release" value={releaseKey} onChange={e=>{setReleaseKey(e.target.value);setArtistFilter('');setQuery('');}}><option value="">All releases</option>{releases.map(release=><option key={release.key} value={release.key}>{release.title} · {release.artist}{release.type!=='track'?' · '+release.type.toUpperCase():''}</option>)}</select></label>
+            {(artistFilter||releaseKey)&&<button onClick={()=>{setArtistFilter('');setReleaseKey('');}}>Clear filters</button>}
+          </div>}
+          {selectedRelease&&<div className={styles.releasePanel}><span className={styles.releaseCover}><Cover track={selectedRelease.tracks[0]!}/></span><div><small>{selectedRelease.type==='track'?'Track':selectedRelease.type.toUpperCase()} · {selectedRelease.tracks.length} playable tracks</small><h2>{selectedRelease.title}</h2><p>{selectedRelease.artist}</p></div><button disabled={!visible.length} onClick={()=>{const first=visible[0];if(first){setFocusId('');playSelection(visible,first);}}}>▶ Play release</button></div>}
           <div className={styles.summary}>
             <span>{status === 'ready' ? visible.length + (visible.length === 1 ? ' track' : ' tracks') : ''}{favoritesOnly ? ' · Saved on this device' : ''}</span>
             <span role="status">{feedback}</span>
@@ -146,8 +159,8 @@ export default function MusicHub({ listening = false }: { listening?: boolean })
           {manualLink && <label>Copy this share link <input readOnly value={manualLink} onFocus={e => e.target.select()} /></label>}
           {status === 'loading' && <p role="status">Loading the catalogue…</p>}
           {status === 'error' && <p role="alert">The catalogue could not be loaded. <button onClick={() => { setStatus('loading'); setRetry(value => value + 1); }}>Try again</button></p>}
-          {status === 'ready' && !visible.length && <p>{!tracks.length ? 'No playable releases are available.' : query ? 'No tracks match your search.' : 'Save a release with the heart button to find it here.'}
-            {(favoritesOnly || query) && <button onClick={() => { setQuery(''); setFavoritesOnly(false); }}>Show all tracks</button>}
+          {status === 'ready' && !visible.length && <p>{!tracks.length ? 'No playable releases are available.' : query || artistFilter || releaseKey ? 'No tracks match your filters.' : 'Save a release with the heart button to find it here.'}
+            {(favoritesOnly || query || artistFilter || releaseKey) && <button onClick={() => { setQuery(''); setFavoritesOnly(false); setArtistFilter('');setReleaseKey(''); }}>Show all tracks</button>}
           </p>}
           {visible.map(track => {
             const active = currentTrack?.id === track.id;
@@ -156,7 +169,7 @@ export default function MusicHub({ listening = false }: { listening?: boolean })
             return <article className={styles.row} key={track.id} data-selected={lead?.id === track.id} id={'track-' + track.id} tabIndex={-1}>
               <button className={styles.song} aria-label={(playing ? 'Pause ' : 'Play ') + track.title} onClick={() => play(track)}>
                 <span className={styles.thumbnail}><Cover track={track} /></span>
-                <span><strong>{track.title}</strong><small>{track.artist}</small></span>
+                <span><strong>{selectedRelease&&track.trackNumber?track.trackNumber+'. ':''}{track.title}</strong><small>{track.artist}{track.releaseId&&track.album&&!selectedRelease?' · '+track.album:''}</small></span>
                 <span aria-hidden>{playing ? 'Ⅱ' : '▶'}</span>
               </button>
               <span className={styles.duration}>{/^\d+:\d{2}$/.test(track.duration) ? track.duration : '—'}</span>
@@ -165,6 +178,7 @@ export default function MusicHub({ listening = false }: { listening?: boolean })
                 <button disabled={active} onClick={() => { playAfterCurrent(track); setFeedback(currentTrack ? 'Up next · ' + track.title : 'Queued · ' + track.title); }}>
                   {active ? playing ? 'Playing' : 'Selected' : currentTrack ? 'Play next' : 'Queue'}
                 </button>
+                {track.releaseId&&!selectedRelease&&<button onClick={()=>{setReleaseKey(trackReleaseKey(track));setArtistFilter('');setQuery('');setFavoritesOnly(false);}}>Release</button>}
                 <button onClick={() => void share(track)} aria-label={'Share ' + track.title}>Share ↗</button>
               </div>
             </article>;

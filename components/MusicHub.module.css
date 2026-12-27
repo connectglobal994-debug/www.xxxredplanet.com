@@ -108,3 +108,14 @@
   .song { gap: 10px; }
   .rowActions button:nth-child(2) { min-width: 100px; }
 }
+
+.discovery { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; margin:14px 0; }
+.discovery label { flex:1 1 210px; display:grid; gap:5px; min-width:0; font-size:12px; color:var(--dim); }
+.discovery select { width:100%; border:1px solid var(--line); background:#16131a; color:var(--ink); border-radius:10px; padding:10px 12px; font:inherit; font-size:14px; }
+.discovery button, .releasePanel button { border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
+.releasePanel { display:flex; flex-wrap:wrap; align-items:center; gap:16px; padding:18px; border:1px solid var(--line); border-radius:16px; background:#171119; margin:12px 0 18px; }
+.releaseCover { position:relative; width:76px; height:76px; overflow:hidden; border-radius:8px; flex:none; }
+.releasePanel h2 { font-size:21px; font-weight:750; overflow-wrap:anywhere; }
+.releasePanel small,.releasePanel p { color:var(--dim); }
+.releasePanel button { margin-left:auto; color:#171015; background:var(--ink); font-weight:650; }
+.releasePanel button:disabled { opacity:.45; }

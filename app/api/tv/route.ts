@@ -1,7 +1,7 @@
 import 'server-only';
 import { NextRequest, NextResponse } from 'next/server';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '@/lib/supabaseAdmin';
-import { encodedTVPath, tvStorageUrl, programDue, verifiedLiveUrl } from '@/lib/tvPlaybackPolicy';
+import { encodedTVPath, tvStorageUrl, programDue, verifiedLiveUrl, selectCurrentProgram } from '@/lib/tvPlaybackPolicy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -107,7 +107,7 @@ export async function GET(request: NextRequest) {
     }));
     const publicChannels = channels.map((channel) => {
       const channelPrograms = publicPrograms.filter((program) => program.channelId === channel.id);
-      const currentProgram = channelPrograms.find(p=>programDue(p.scheduledAt,now)&&Boolean(p.mediaUrl)) ?? null;
+      const currentProgram = selectCurrentProgram(channelPrograms,channel.channel_type,now);
       return {
         id: channel.id, slug: channel.slug, title: channel.title,
         subtitle: currentProgram?.title ?? channel.description ?? '', description: channel.description,

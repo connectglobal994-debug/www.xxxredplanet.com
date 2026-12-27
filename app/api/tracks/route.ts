@@ -159,7 +159,7 @@ export async function GET(request: NextRequest) {
       genre: entry.row.genre ?? 'Unspecified', releaseDate: entry.row.release_date ?? entry.row.published_at ?? undefined,
       featured: false, streamingStandard: 'Red Planet published delivery', mediaType: 'audio' as const,
       explicitContent: entry.row.explicit_content, trackNumber: entry.row.track_number,
-      releaseSlug: entry.row.release_slug, releaseType: entry.row.release_type,
+      releaseId: entry.row.release_id, releaseSlug: entry.row.release_slug, releaseType: entry.row.release_type,
     };
   }))).filter((track): track is NonNullable<typeof track> => Boolean(track));
 

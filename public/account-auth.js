@@ -143,7 +143,7 @@ async function start() {
     if (!data.session) {
       return {
         confirmationRequired: true,
-        message: "Check your email to confirm your Red Planet account, then sign in.",
+        message: "If this is a new account, check your email (including spam) for a confirmation link. Already registered? Sign in with your existing password. No new confirmation is needed for a verified account.",
       };
     }
     await syncServerSession(data.session);

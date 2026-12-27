@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import PrivateContactDetails from '@/components/PrivateContactDetails';
 import { RESEND_COOLDOWN_KEY, retryDeadline, restoredRetryDeadline, emailErrorKind } from '@/lib/accountEmailRetry';
 
 type Identity = {
@@ -145,7 +146,7 @@ export default function AccountPage() {
           window.location.replace('/control-center');
           return;
         }
-        if (nextIdentity.authenticated) await loadProfile();
+        if (nextIdentity.authenticated) { setError(''); setStatus(''); await loadProfile(); }
       } catch (cause) {
         if (active) setError(cause instanceof Error ? cause.message : 'Could not verify your account session.');
       } finally {
@@ -231,7 +232,8 @@ export default function AccountPage() {
           setShowPassword(false);
           setMode('signin');
           startResendCooldown();
-          setStatus(result.message || 'Check your email to confirm your account before signing in.');
+          setEmail(submittedEmail);
+          setStatus(result.message || 'If this is a new account, check your email (including spam) for a confirmation link. Already registered? Sign in with your existing password. No new confirmation is needed for a verified account.');
         } else {
           const nextIdentity = {
             authenticated: result.authenticated === true,
@@ -382,6 +384,8 @@ export default function AccountPage() {
               </button>
             </form>
 
+            <PrivateContactDetails />
+            <a href="/music/projects" className="block rounded-xl border border-white/15 px-5 py-3 text-center text-sm font-semibold">Creator projects &amp; album studio</a>
             <a href="/membership" className="block rounded-xl border border-white/15 px-5 py-3 text-center text-sm font-semibold">Membership & billing</a>
             <a href={workspaceHref(identity)} className="block rounded-xl bg-marsRed px-5 py-3 text-center text-sm font-semibold">
               {identity.isAdministrator ? 'Open Control Center' : 'Open my workspace'}

@@ -3,10 +3,12 @@ import Link from 'next/link';
 import MusicAssistant from '@/components/MusicAssistant';
 import OfficeDirectory, { OfficeLinks } from '@/components/OfficeDirectory';
 import {useCallback,useEffect,useState} from 'react';
+import OfficeMissionDeck from '@/components/OfficeMissionDeck';
+import {missionTask} from '@/lib/officeMission';
 import {officeSummary,PRIORITIES,TASK_STATUSES,type OfficeTask,type TaskStatus,type Priority} from '@/lib/officeWorkspace';
 const desks={
- win:{name:'WIN',title:'Creative & culture office',description:'Coordinate releases, audience growth, interviews and programming.',links:[['Music & studios','/music'],['Audience & growth','/growth'],['TV & programming','/tv'],['Newsroom','/news'],['Learning & skills','/academy'],['People & KPIs','/operations/kpis']]},
- deblaq:{name:'DEBLAQ',title:'Engineering & systems office',description:'Organize platform engineering, release readiness, knowledge and operational work.',links:[['Control Center','/control-center'],['Workflow approvals','/automations'],['AI workspace','/ai'],['Research desk','/research'],['Trading workspace','/trading'],['People & KPIs','/operations/kpis']]}
+ win:{name:'WIN',title:'Founder & creative command',description:'People, technology, culture, original creations and responsible commercial growth.',links:[['Music & studios','/music'],['Audience & growth','/growth'],['TV & programming','/tv'],['Newsroom','/news'],['Learning & skills','/academy'],['People & KPIs','/operations/kpis']]},
+ deblaq:{name:'ZADOK / DEBLAQ',title:'Automation intelligence system',description:'Build, automate, secure and scale Red Planet’s technology and operations.',links:[['Control Center','/control-center'],['Workflow approvals','/automations'],['AI workspace','/ai'],['Research desk','/research'],['Trading workspace','/trading'],['People & KPIs','/operations/kpis']]}
 } as const;
 const statusLabel={todo:'To do',doing:'In progress',blocked:'Blocked',done:'Done'};
 const field='w-full rounded-lg border border-white/15 bg-[#151922] p-3 text-sm text-white focus:border-cyan-400 focus:outline-none';
@@ -41,7 +43,7 @@ export default function OfficeWorkspace({office}:{office:'win'|'deblaq'}){
  const summary=data?officeSummary(data.tasks,data.today):null;
  const visible=(data?.tasks||[]).filter(t=>(filter==='all'||filter===t.status)&&[t.title,t.description||''].join(' ').toLowerCase().includes(search.toLowerCase()));
  return <main className="min-h-screen bg-[#0d1017] px-5 py-10 text-white md:px-9"><div className="mx-auto max-w-7xl">
-  <header className={'overflow-hidden rounded-3xl border border-white/10 p-7 md:p-10 '+(office==='win'?'bg-gradient-to-br from-[#43202b] via-[#1b131b] to-[#0e1119]':'bg-gradient-to-br from-[#17303e] via-[#131b25] to-[#0e1119]')}>
+  <header className="overflow-hidden rounded-3xl border border-red-500/30 p-7 md:p-10" style={{backgroundImage:'linear-gradient(90deg,rgba(10,8,14,.97),rgba(17,9,18,.52)),url(/red-planet-horizon.webp)',backgroundPosition:'center',backgroundSize:'cover'}}>
    <div className="flex flex-wrap gap-3 text-sm"><Link href="/control-center" className="text-neutral-300 hover:text-white">← Control Center</Link><Link href={office==='win'?'/office/deblaq':'/office/win'} className="text-cyan-200 hover:text-white">Switch to {office==='win'?'Deblaq':'WIN'} Office →</Link></div>
    <p className="mt-12 text-xs font-semibold uppercase tracking-[.25em] text-cyan-200">{desk.name} / RED PLANET OFFICE</p><h1 className="mt-3 text-3xl font-semibold tracking-tight md:text-5xl">{desk.title}</h1><p className="mt-3 max-w-2xl text-neutral-300">{desk.description}</p>
    <div className="mt-6 flex flex-wrap gap-2">
@@ -58,7 +60,8 @@ export default function OfficeWorkspace({office}:{office:'win'|'deblaq'}){
    <div id="task-board" className="mt-6 scroll-mt-24 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-neutral-400">Your assigned tasks · shared across office views · {data.today} (Nairobi)</p><button className={button} disabled={busy||note!==data.note} onClick={()=>void load()}>Refresh</button></div>
    {data.truncated&&<p className="mt-2 text-sm text-amber-200">Showing the most recent 500 assignments; counts reflect these results.</p>}
    <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">{[['Open',summary.open],['Completed',summary.done],['Overdue',summary.overdue],['Blocked',summary.blocked]].map(([label,value])=><div key={label} className={card}><p className="text-xs text-neutral-400">{label}</p><p className="mt-2 text-3xl font-semibold">{value}</p></div>)}</div>
-   <div className="mt-6 grid gap-5 lg:grid-cols-[1fr_340px]">
+   <OfficeMissionDeck office={office} tasks={data.tasks} today={data.today} onPrepare={module=>{const draft=missionTask(office,module);setTitle(draft.title);setDescription(draft.description);setPriority(draft.priority);setDue(data.today);setFilter('all');setSearch('');}}/>
+   <div id="office-tasks" className="mt-6 grid gap-5 lg:grid-cols-[1fr_340px]">
     <section className={card}><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">Task board</h2><Link href="/operations/kpis" className="text-sm text-cyan-200">Review KPIs →</Link></div>
      <form className="mt-5 grid gap-3" onSubmit={async e=>{e.preventDefault();if(await save({action:'task',title,description,priority,dueDate:due||null})){setTitle('');setDescription('');setDue('');setPriority('normal');setFilter('all');setSearch('');}}}>
       <input className={field} aria-label="Task title" placeholder="Add a new task" required maxLength={140} value={title} onChange={e=>setTitle(e.target.value)}/>

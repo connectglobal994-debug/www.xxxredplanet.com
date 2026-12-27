@@ -1,0 +1,27 @@
+export type MissionModule={title:string;detail:string;href:string;action:string;task:string};
+export const DEBLAQ_MODULES:MissionModule[]=[
+ {title:'Workflow architecture',detail:'Map operations, define department workflows and connect tools, people and data.',href:'/automations',action:'Open workflow registry',task:'Document the workflow, owner, inputs, outputs, approvals and success criteria.'},
+ {title:'API research & integration',detail:'Evaluate official APIs, authentication, rate limits and secure data flows.',href:'/growth/connections',action:'Inspect integrations',task:'Research and validate one authorized API, including scopes and a read-only smoke test.'},
+ {title:'n8n automation',detail:'Build workflows, connect data sources, assign tasks and review run status.',href:'/automations',action:'Review automation readiness',task:'Validate webhook setup, approval gate, signed callback and retry procedure.'},
+ {title:'CRM integration',detail:'Plan lead, partner and creator records, communication, follow-ups and pipelines.',href:'/growth/connections',action:'Review connection options',task:'Define CRM fields, ownership, consent and pipeline stages; connect an approved provider.'},
+ {title:'Data security & access',detail:'Protect business data, verify roles and monitor security controls.',href:'/control-center',action:'Open control center',task:'Review authenticated roles, RLS, secret storage and permission boundaries.'},
+ {title:'Testing & quality control',detail:'Run regression tests, check automation accuracy and verify release readiness.',href:'/control-center',action:'Review release controls',task:'Record acceptance criteria, test results, regressions and release decision.'},
+ {title:'Error handling & recovery',detail:'Investigate errors, document blockers and plan safe recovery.',href:'/automations',action:'Review run readiness',task:'Write a recovery runbook with logs, bounded retries, rollback and an escalation owner.'},
+ {title:'AI tools & agents',detail:'Design role-scoped assistants, approved knowledge and useful research workflows.',href:'/ai',action:'Open AI workspace',task:'Define an assistant use case, knowledge sources, evaluation and user consent.'},
+ {title:'Scalable infrastructure',detail:'Review hosting, cloud storage, reliability and long-term capacity.',href:'/control-center',action:'Open infrastructure controls',task:'Review hosting, storage quotas, capacity, monitoring and a cost-controlled scaling plan.'},
+];
+export const WIN_MODULES:MissionModule[]=[
+ {title:'Music & creative production',detail:'Coordinate releases, albums, beat projects and creator submissions.',href:'/music/projects',action:'Open creator studio',task:'Plan the next release or project, rights, track order, artwork and delivery.'},
+ {title:'Red Planet Army',detail:'Develop the member ecosystem and community engagement.',href:'/members',action:'Open member network',task:'Plan an approved member engagement activity and measurable outcome.'},
+ {title:'Discussions & culture',detail:'Plan conversations around culture, technology, projects and community.',href:'/platforms',action:'Explore community platforms',task:'Plan a moderated discussion with a topic, host, audience and rules.'},
+ {title:'AI worlds & creations',detail:'Develop original character concepts, fictional experiences and AI-assisted ideas.',href:'/ai',action:'Open AI studio',task:'Outline an original creative world and review its content and access boundaries.'},
+ {title:'Red Planet lore',detail:'Shape the original universe, WIN storytelling and fictional Mars narratives.',href:'/about',action:'Explore the vision',task:'Prepare an original lore brief and label fictional elements clearly.'},
+ {title:'RNN media network',detail:'Develop news segments, interview concepts and verified broadcast programming.',href:'/tv',action:'Open Red Planet TV',task:'Create a programming brief with a source, rights-cleared media and review owner.'},
+ {title:'Marketing & audience growth',detail:'Coordinate campaigns, social publishing and audience-performance review.',href:'/growth',action:'Open growth workspace',task:'Prepare a campaign brief, authorized channels, budget approval and success metrics.'},
+ {title:'Employment & education',detail:'Review real roles, training and skill-development opportunities.',href:'/jobs',action:'Open job board',task:'Prepare a genuine role brief or skills resource with verified requirements.'},
+ {title:'Leadership & operations',detail:'Review priorities, people, KPIs and cross-team execution.',href:'/operations/kpis',action:'Open operations dashboard',task:'Set the next leadership milestone and assign progress and review measures.'},
+ {title:'Capital & financial research',detail:'Coordinate research and planning; no real-money exchange or trading is implied.',href:'/research',action:'Open research workspace',task:'Document the commercial question, assumptions, costs and review requirements.'},
+];
+export const DAILY_FLOW=['Setup & review','Research & design','Build workflows','Develop portal','Security & access','Integrate systems','Test & optimize','Document & plan','Report & next moves'] as const;
+export const WIN_FLOW=['Review releases','Audience research','Creative production','Content planning','Rights & approvals','Distribution','Growth review','Team coordination','Report & next moves'] as const;
+export function missionTask(office:'win'|'deblaq',module:MissionModule){return {title:(office==='win'?'WIN: ':'Zadok: ')+module.title,description:module.task,priority:'normal' as const};}

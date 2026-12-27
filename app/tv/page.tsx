@@ -7,13 +7,15 @@
 
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import type { Track } from '@/lib/tracks';
 import MusicAssistant from '@/components/MusicAssistant';
 import { usePlayer } from '@/context/PlayerContext';
 import RNNBroadcastHeader from '@/components/tv/RNNBroadcastHeader';
 import TVVideoPlayer from '@/components/tv/TVVideoPlayer';
+import SpaceWire from '@/components/tv/SpaceWire';
+import {scheduleState} from '@/lib/tvPlaybackPolicy';
 
 interface BroadcastProgram {
   id: string;
@@ -37,6 +39,7 @@ interface BroadcastChannel {
   posterUrl: string | null;
   currentProgram: BroadcastProgram | null;
   programs: BroadcastProgram[];
+  mediaCheckedAt?: number;
 }
 
 interface TVArticle {
@@ -76,12 +79,38 @@ export default function RedPlanetTVPage() {
   const [playback,setPlayback]=useState<'waiting'|'playing'|'paused'|'error'>('waiting');
   const [showLyricsModal, setShowLyricsModal] = useState(false);
   const [channelQuery,setChannelQuery]=useState("");
+  const [checkedAt,setCheckedAt]=useState(0);
+  const [refreshing,setRefreshing]=useState(false);
+  const refreshRequest=useRef<AbortController|null>(null);
   const filteredChannels=channels.filter(c=>(c.title+" "+c.category+" "+(c.currentProgram?.title||"")).toLowerCase().includes(channelQuery.trim().toLowerCase()));
   const scheduledPrograms = channels
     .flatMap((channel) => channel.programs.map((program) => ({ ...program, channelTitle: channel.title })))
-    .filter((program) => Boolean(program.scheduledAt))
+    .filter((program) => Boolean(program.scheduledAt)&&Number.isFinite(Date.parse(program.scheduledAt??'')))
     .sort((a, b) => new Date(a.scheduledAt ?? 0).getTime() - new Date(b.scheduledAt ?? 0).getTime());
 
+  const refreshTV=useCallback(async()=>{
+    if(refreshRequest.current)return;
+    const controller=new AbortController();refreshRequest.current=controller;setRefreshing(true);
+    try{
+      const res=await fetch('/api/tv',{cache:'no-store',signal:controller.signal});
+      const data=await res.json();
+      if(!res.ok||!Array.isArray(data.channels))throw Error('TV catalogue unavailable');
+      if(controller.signal.aborted)return;
+      const now=Date.now(),published=data.channels as BroadcastChannel[];
+      setChannels(published);setArticles(Array.isArray(data.articles)?data.articles:[]);setCheckedAt(now);setTVStatus('ready');
+      setActiveChannel(previous=>{
+        const next=published.find(c=>c.id===previous.id)??published[0]??DEFAULT_CHANNEL;
+        // Repeated signatures must not restart a currently playing recording every minute.
+        if(next.videoUrl&&previous.videoUrl&&previous.id===next.id&&next.channelType!=='live'&&previous.currentProgram?.id===next.currentProgram?.id&&previous.mediaCheckedAt&&now-previous.mediaCheckedAt<45*60_000){
+          return {...next,videoUrl:previous.videoUrl,mediaCheckedAt:previous.mediaCheckedAt};
+        }
+        return {...next,mediaCheckedAt:now};
+      });
+    }catch{
+      if(!controller.signal.aborted){setTVStatus('unavailable');setChannels([]);setArticles([]);setActiveChannel(DEFAULT_CHANNEL);}
+    }finally{if(refreshRequest.current===controller){refreshRequest.current=null;if(!controller.signal.aborted)setRefreshing(false);}}
+  },[]);
+  useEffect(()=>{void refreshTV();const timer=setInterval(()=>{if(!document.hidden)void refreshTV();},60_000);return()=>{clearInterval(timer);refreshRequest.current?.abort();refreshRequest.current=null;};},[refreshTV]);
   useEffect(() => {
     setMounted(true);
     fetch('/api/tracks', { cache: 'no-store' })
@@ -99,22 +128,6 @@ export default function RedPlanetTVPage() {
         setMusicState('unavailable');
       });
 
-    fetch('/api/tv', { cache: 'no-store' })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || 'TV catalogue is unavailable.');
-        const publishedChannels = Array.isArray(data.channels) ? data.channels as BroadcastChannel[] : [];
-        setChannels(publishedChannels);
-        setArticles(Array.isArray(data.articles) ? data.articles as TVArticle[] : []);
-        setActiveChannel(previous=>publishedChannels.find(c=>c.id===previous.id)??publishedChannels[0]??DEFAULT_CHANNEL);
-        setTVStatus('ready');
-      })
-      .catch(() => {
-        setChannels([]);
-        setArticles([]);
-        setActiveChannel(DEFAULT_CHANNEL);
-        setTVStatus('unavailable');
-      });
   }, [setPlaylist]);
 
   if (!mounted) {
@@ -125,7 +138,7 @@ export default function RedPlanetTVPage() {
     <main className="flex-1 flex flex-col min-h-screen bg-deepSpace text-text-primary pb-32 font-mono">
       
       <RNNBroadcastHeader />
-      <div className="mx-auto w-full max-w-7xl px-6 pt-3 text-right"><button type="button" onClick={()=>window.location.reload()} className="mr-4 text-xs text-neutral-400 hover:text-white">Refresh catalogue</button><Link href="/admin/tv" className="text-xs text-neutral-400 hover:text-white">Producer studio</Link></div>
+      <div className="mx-auto w-full max-w-7xl px-6 pt-3 text-right"><button type="button" onClick={()=>void refreshTV()} disabled={refreshing} className="mr-4 text-xs text-neutral-400 hover:text-white disabled:opacity-40">{refreshing?'Refreshing…':'Refresh catalogue'}</button><Link href="/admin/tv" className="text-xs text-neutral-400 hover:text-white">Producer studio</Link></div>
 
       <div className="flex-1 flex flex-col max-w-7xl mx-auto w-full px-6 py-6 space-y-6">
 
@@ -148,7 +161,7 @@ export default function RedPlanetTVPage() {
               <div className="absolute top-4 left-4 right-4 flex justify-between items-center pointer-events-none">
                 <div className="px-3 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-[10px] text-neonCyan flex items-center gap-2">
                   <span className={`h-2 w-2 rounded-full ${playback==='playing' ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-500'}`} />
-                  {activeChannel.channelType.replace('_', ' ').toUpperCase()}
+                  {!activeChannel.videoUrl?'OFF AIR':activeChannel.channelType==='live'?'LIVE SOURCE':activeChannel.channelType==='scheduled'?'SCHEDULED RECORDING':'ON DEMAND'}
                 </div>
                 <div className="px-3 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-[10px] text-white">
                   {activeChannel.category.toUpperCase()}
@@ -185,7 +198,7 @@ export default function RedPlanetTVPage() {
                   <button
                     key={channel.id}
                     type="button"
-                    onClick={() => {setActiveChannel(channel);setPlayback('waiting');}}
+                    onClick={() => {setActiveChannel({...channel,mediaCheckedAt:checkedAt});setPlayback('waiting');}}
                     className={`p-4 rounded-2xl border transition-all text-left flex flex-col justify-between gap-2 ${
                       isActive
                         ? 'bg-marsRed/20 border-marsRed shadow-mars text-white'
@@ -219,26 +232,32 @@ export default function RedPlanetTVPage() {
         <section id="schedule" className="space-y-4 pt-6 border-t border-white/10">
           <div className="flex items-center justify-between">
             <h3 className="text-lg font-black uppercase tracking-wider text-white font-sans">Broadcast Schedule</h3>
-            <span className="text-[10px] uppercase text-neutral-500">Published programmes only</span>
+            <span className="text-[10px] uppercase text-neutral-500">Published programmes · Nairobi time</span>
           </div>
           {scheduledPrograms.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {scheduledPrograms.map((program) => (
                 <article key={program.id} className="glass-panel rounded-2xl border border-white/10 p-4">
-                  <div className="text-[10px] uppercase tracking-wide text-neonCyan">{program.channelTitle}</div>
+                  <div className="flex justify-between gap-2 text-[10px] uppercase tracking-wide text-neonCyan"><span>{program.channelTitle}</span><span className="text-neutral-400">{scheduleState(program.scheduledAt,checkedAt)==='upcoming'?'Upcoming':'Scheduled start passed'}</span></div>
                   <h4 className="mt-2 text-sm font-bold text-white">{program.title}</h4>
                   {program.description ? <p className="mt-2 text-xs leading-relaxed text-neutral-400">{program.description}</p> : null}
                   <time className="mt-3 block text-[10px] text-[#d7b885]" dateTime={program.scheduledAt ?? undefined}>
-                    {program.scheduledAt ? new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(new Date(program.scheduledAt)) + ' UTC' : null}
+                    {program.scheduledAt ? new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Nairobi' }).format(new Date(program.scheduledAt)) + ' EAT' : null}
                   </time>
                 </article>
               ))}
             </div>
           ) : (
-            <p className="text-xs text-neutral-400">No programmes have been scheduled for publication yet.</p>
+            <p className="text-xs text-neutral-400">No programmes have been scheduled for publication yet. Producers can schedule an approved recording in the TV studio.</p>
           )}
         </section>
 
+        <SpaceWire />
+        <section className="space-y-4 border-t border-white/10 pt-6">
+          <div><h2 className="text-xl font-bold">RNN editorial talent</h2><p className="mt-2 text-sm text-neutral-400">Fictional presenter concepts from the Red Planet universe. No presenter is currently confirmed on air here.</p></div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[{name:'Veluna',role:'Lead AI anchor'},{name:'Serexa',role:'Lead AI analyst'},{name:'Lyra Solari',role:'Atmosphere & launches'},{name:'Drexil',role:'Sports desk'},{name:'Elias Vorn',role:'AI systems engineering'},{name:'Callum Hayes',role:'RNN staff'}].map(talent=><article key={talent.name} className="rounded-2xl border border-red-500/25 bg-gradient-to-br from-[#241018] to-[#111722] p-5"><h3 className="text-lg font-semibold text-white">{talent.name}</h3><p className="mt-1 text-xs text-red-200">{talent.role}</p></article>)}</div>
+          <Link href="/tv/newsroom" className="inline-block rounded-xl border border-white/15 px-4 py-2 text-sm hover:border-neonCyan">Explore newsroom</Link>
+        </section>
         <section id="news" className="space-y-4 pt-6 border-t border-white/10">
           <div className="flex items-center justify-between">
             <h3 className="text-lg font-black uppercase tracking-wider text-white font-sans">Latest TV Stories</h3>
@@ -306,6 +325,7 @@ export default function RedPlanetTVPage() {
         <section id="about" className="space-y-3 border-t border-white/10 pt-6 pb-4">
           <p className="text-[10px] font-bold uppercase tracking-[0.28em] text-marsRed">About the network</p>
           <h3 className="text-xl font-black uppercase tracking-wide text-white font-sans">Red Planet News Network</h3>
+          <p className="text-xs text-neutral-300">Mars colony storytelling is fictional entertainment. Space and Earth observations come from attributed public science sources; a video is not a spacecraft transmission.</p>
           <p className="max-w-3xl text-xs leading-relaxed text-neutral-400">
             RNN is Red Planet's broadcast and editorial identity. This portal displays only channels, programmes and stories published through the authorised TV catalogue. Programme times, stories and media are supplied by the newsroom and TV publishing workflow rather than sample feeds.
           </p>
