@@ -1,5 +1,7 @@
 'use client';
 import Link from 'next/link';
+import MusicAssistant from '@/components/MusicAssistant';
+import OfficeDirectory, { OfficeLinks } from '@/components/OfficeDirectory';
 import {useCallback,useEffect,useState} from 'react';
 import {officeSummary,PRIORITIES,TASK_STATUSES,type OfficeTask,type TaskStatus,type Priority} from '@/lib/officeWorkspace';
 const desks={
@@ -42,10 +44,18 @@ export default function OfficeWorkspace({office}:{office:'win'|'deblaq'}){
   <header className={'overflow-hidden rounded-3xl border border-white/10 p-7 md:p-10 '+(office==='win'?'bg-gradient-to-br from-[#43202b] via-[#1b131b] to-[#0e1119]':'bg-gradient-to-br from-[#17303e] via-[#131b25] to-[#0e1119]')}>
    <div className="flex flex-wrap gap-3 text-sm"><Link href="/control-center" className="text-neutral-300 hover:text-white">← Control Center</Link><Link href={office==='win'?'/office/deblaq':'/office/win'} className="text-cyan-200 hover:text-white">Switch to {office==='win'?'Deblaq':'WIN'} Office →</Link></div>
    <p className="mt-12 text-xs font-semibold uppercase tracking-[.25em] text-cyan-200">{desk.name} / RED PLANET OFFICE</p><h1 className="mt-3 text-3xl font-semibold tracking-tight md:text-5xl">{desk.title}</h1><p className="mt-3 max-w-2xl text-neutral-300">{desk.description}</p>
-   <div className="mt-6 flex flex-wrap gap-2">{desk.links.map(([label,href])=><Link key={href} href={href} className={button}>{label} ↗</Link>)}</div>
+   <div className="mt-6 flex flex-wrap gap-2">
+    <a href="#music-assistant" className={button+' bg-white text-slate-950'}>Music intelligence ↓</a>
+    <a href="#directory" className={button}>Accounts & contacts ↓</a>
+    {account==='ready'&&<a href="#task-board" className={button}>Task board ↓</a>}
+   </div>
+   <div className="mt-3 flex flex-wrap gap-2">{desk.links.map(([label,href])=><Link key={href} href={href} className={button}>{label} ↗</Link>)}</div>
+   <OfficeLinks office={office}/>
   </header>
-  {account!=='ready'||!data||!summary?<section className={card+' mt-6'}><h2 className="text-xl font-semibold">{account==='signed-out'?'Sign in to your workspace':account==='error'?'Office unavailable':'Verifying your account…'}</h2><p className="mt-2 text-sm text-neutral-400">{error||'Your assignments and updates are private to your authenticated account.'}</p>{account==='signed-out'?<Link className={button+' mt-4 inline-flex'} href="/account">Sign in →</Link>:account==='error'?<button className={button+' mt-4'} onClick={()=>void load()}>Retry</button>:null}</section>:<>
-   <div className="mt-6 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-neutral-400">Your assigned tasks · shared across office views · {data.today} (Nairobi)</p><button className={button} disabled={busy||note!==data.note} onClick={()=>void load()}>Refresh</button></div>
+  <MusicAssistant key={office} location={office}/>
+  {account!=='ready'||!data||!summary?<section id="directory" className={card+' mt-6'}><h2 className="text-xl font-semibold">{account==='signed-out'?'Sign in to your workspace':account==='error'?'Office unavailable':'Verifying your account…'}</h2><p className="mt-2 text-sm text-neutral-400">{error||'Your assignments and updates are private to your authenticated account.'}</p>{account==='signed-out'?<Link className={button+' mt-4 inline-flex'} href="/account">Sign in →</Link>:account==='error'?<button className={button+' mt-4'} onClick={()=>void load()}>Retry</button>:null}</section>:<>
+   <OfficeDirectory key={office} office={office}/>
+   <div id="task-board" className="mt-6 scroll-mt-24 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-neutral-400">Your assigned tasks · shared across office views · {data.today} (Nairobi)</p><button className={button} disabled={busy||note!==data.note} onClick={()=>void load()}>Refresh</button></div>
    {data.truncated&&<p className="mt-2 text-sm text-amber-200">Showing the most recent 500 assignments; counts reflect these results.</p>}
    <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">{[['Open',summary.open],['Completed',summary.done],['Overdue',summary.overdue],['Blocked',summary.blocked]].map(([label,value])=><div key={label} className={card}><p className="text-xs text-neutral-400">{label}</p><p className="mt-2 text-3xl font-semibold">{value}</p></div>)}</div>
    <div className="mt-6 grid gap-5 lg:grid-cols-[1fr_340px]">
