@@ -414,6 +414,7 @@ export default function AccountPage() {
                 <button type="button" aria-controls="rp-account-password" aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)} className="shrink-0 px-3 py-3 text-xs text-neutral-200 focus-visible:outline focus-visible:outline-neonCyan">{showPassword ? 'Hide' : 'Show'}</button>
               </div>
               {mode === 'signup' && <p className="mt-1.5 text-xs text-neutral-400">Use at least eight characters and a unique password.</p>}
+              {mode === 'signin' && <a href="/account/recover" className="mt-2 inline-block text-sm text-neonCyan hover:underline">Forgot your password?</a>}
             </div>
             {error && <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-xs text-red-300">{error}</p>}
             {status && <p role="status" className="rounded-lg border border-neonCyan/20 bg-neonCyan/5 p-3 text-xs text-neonCyan">{status}</p>}

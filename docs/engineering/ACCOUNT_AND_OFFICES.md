@@ -1,0 +1,34 @@
+# Red Planet account access and offices
+
+## Signing in and approving work
+
+1. Open [Administrator sign-in](https://www.xxxredplanet.com/admin). The [entry page](../../app/admin/page.tsx) redirects to the same [account form](../../app/account/page.tsx) as members, with `admin=1`. This changes the sign-in experience only.
+2. Use the email and password for an account with the `administrator` or `platform_owner` role. After server verification the page sends that account to [Control Center](https://www.xxxredplanet.com/control-center). A member who can open the dashboard still has restricted access.
+3. Open [Automations](https://www.xxxredplanet.com/automations) and review the pending request. **Approve & dispatch** may run an external workflow. Choose **Decline** to reject it. Viewing a request does not authorize it.
+
+## What happens to a login request
+
+| Step | Code | Server and browser behavior |
+| --- | --- | --- |
+| Configuration | [Runtime config](../../app/api/runtime-config/route.ts) · [project guard](../../lib/deploymentDatabase.mjs) | Production must target the production database. The browser receives the Supabase URL and a checked publishable or legacy anonymous key. Privileged server keys stay on the server. |
+| Password | [Account client](../../public/account-auth.js) | The form calls Supabase Auth through `signInWithPassword` over HTTPS. Supabase [stores a salted password hash](https://supabase.com/docs/guides/auth/password-security). A separate server sign-in path also accepts email and password and calls the Supabase password grant. Keep credentials out of logs, chat, office data and git. |
+| Sessions | [Session route](../../app/api/account/session/route.ts) | The browser SDK persists and refreshes its own session. It also posts the token pair to the server, which verifies the access token with Supabase `/auth/v1/user` before setting cookies. The refresh token is checked on use. The cookies are HttpOnly, SameSite=Lax, Secure in production and scoped to the site. Access cookie lifetime is capped at one hour and refresh cookie lifetime at 30 days. The SDK copy remains accessible to browser JavaScript. |
+| Restore and logout | [Account client](../../public/account-auth.js) · [session route](../../app/api/account/session/route.ts) | The client syncs rotated tokens. GET validates the current user and can rotate the refresh token if needed. Explicit sign-out asks the SDK to sign out and calls DELETE to attempt server logout and expire both cookies. A missing SDK session alone does not clear the server session. |
+| Roles | [Identity route](../../app/api/account/identity/route.ts) · [role checks](../../lib/roleAuthorization.ts) | Identity reads the access cookie. Protected APIs can accept a Bearer token or the cookie. The server verifies the Supabase user and reads their `user_roles` with that user's token under row-level security. An empty role list yields member access. A failed check does not grant admin privileges. |
+| Approvals | [Approve handler](../../app/api/automations/runs/%5BrunId%5D/approve/route.ts) | The server checks request origin, role, pending state, workflow settings, payload and integration readiness. It must claim the pending run before sending it to n8n. An uncertain delivery needs reconciliation before retry. |
+| Legacy password | [Legacy route](../../app/api/auth/route.ts) · [adminAuth](../../lib/adminAuth.ts) | `ADMIN_UPLOAD_PASSWORD` is compared on the server. `ADMIN_SESSION_SECRET` signs an eight-hour `rp_admin_session` cookie. This separate mechanism grants no account role and cannot open the approvals queue. Even [the upload endpoint](../../app/api/upload/route.ts) checks named account roles. |
+
+## Password recovery
+
+Use [Reset your password](https://www.xxxredplanet.com/account/recover) to request a private email, then open the latest link in the **same browser and profile**. Choose a unique password and sign in again. A signup confirmation resend cannot reset an existing password.
+
+The [page](../../app/account/recover/page.tsx) strips the callback from the address bar. Its [dedicated client](../../public/account-recovery.js) uses [Supabase PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow) and a fixed same-origin callback. Only the latest pending proof key is stored between tabs, accepted for up to one hour and consumed on retrieval. A successful recovery exchange is required. The recovery session stays in memory, separate from application cookies, and permits one password update within ten minutes or the earlier provider expiry. The client attempts local sign-out after submission. The flow leaves role assignments alone.
+
+Before rollout verify the canonical Supabase site URL and allow the exact HTTPS callback `https://www.xxxredplanet.com/account/recover`. Use a separate development configuration for previews. Verify the recovery template uses the Supabase confirmation link, SMTP can deliver it, and the same browser can finish recovery. Never paste the email link, proof key, access token, refresh token or password into an issue or chat.
+
+## Deblaq, WIN and TV
+
+- [Deblaq](https://www.xxxredplanet.com/office/deblaq) and [WIN](https://www.xxxredplanet.com/office/win) draw public shortcuts from the [site directory](../../lib/socialLinks.ts). Use **Accounts & contacts → Add contact** to save a public profile, email or telephone number. The [API](../../app/api/office/contacts/route.ts) checks the user, office, request origin for writes and typed contact values. The [migration](../../supabase/migrations/20261227113812_rp_office_contacts.sql) restricts rows to their owner. A user can see their own entries in the selected office. Existing tasks and daily updates remain shared across their two office views.
+- A saved profile link gives no publishing access. Check [social accounts](https://www.xxxredplanet.com/growth/connections) for provider status. For supported services, an authorized administrator opens [Connected services](https://www.xxxredplanet.com/automations#connections) and completes provider consent. See [deployment and consent setup](CONNECTED_SERVICES.md).
+- The [listening room](../../components/MusicAssistant.tsx) uses the existing published catalogue and player in both offices and [TV](https://www.xxxredplanet.com/tv). Selecting a track prepares up to three tracks. Playback requires a click. Templates work without sending a model request. AI drafting needs a signed-in, eligible account and consent for each request. Only the task, selected credits and optional brief enter the chat request. Chat history may retain the exchange. The assistant cannot read the directory, submit posts or put music on air.
+- To roll back, restore the previous deployment. Leave the private table protected so saved entries are preserved. Keep deployment and database changes separate from provider approval and automation activation.

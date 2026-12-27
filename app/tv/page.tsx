@@ -9,7 +9,8 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { Track } from '@/lib/tracks';
+import type { Track } from '@/lib/tracks';
+import MusicAssistant from '@/components/MusicAssistant';
 import { usePlayer } from '@/context/PlayerContext';
 import RNNBroadcastHeader from '@/components/tv/RNNBroadcastHeader';
 import TVVideoPlayer from '@/components/tv/TVVideoPlayer';
@@ -63,8 +64,9 @@ const DEFAULT_CHANNEL: BroadcastChannel = {
 };
 
 export default function RedPlanetTVPage() {
-  const { currentTrack, isPlaying, playTrack, setPlaylist } = usePlayer();
+  const { playTrack, setPlaylist } = usePlayer();
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [musicState, setMusicState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [mounted, setMounted] = useState(false);
   
   const [channels, setChannels] = useState<BroadcastChannel[]>([]);
@@ -89,10 +91,12 @@ export default function RedPlanetTVPage() {
         const publishedTracks = Array.isArray(data.tracks) ? data.tracks as Track[] : [];
         setTracks(publishedTracks);
         setPlaylist(publishedTracks);
+        setMusicState('ready');
       })
       .catch(() => {
         setTracks([]);
         setPlaylist([]);
+        setMusicState('unavailable');
       });
 
     fetch('/api/tv', { cache: 'no-store' })
@@ -204,11 +208,13 @@ export default function RedPlanetTVPage() {
 
           <aside className="rounded-3xl border border-white/10 bg-[#10131c] p-5 space-y-5">
             <div><h2 className="text-xl font-semibold">Now showing</h2><p className="mt-2 text-sm text-neutral-300">{activeChannel.currentProgram?.title||'No published programme selected'}</p><p className="mt-2 text-sm text-neutral-400">{activeChannel.currentProgram?.description||activeChannel.description||'Explore the published channel catalogue.'}</p></div>
-            <div className="border-t border-white/10 pt-4"><h3 className="text-sm font-semibold">Explore RNN</h3><nav className="mt-3 space-y-2 text-sm"><a href="#channels" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Browse channels →</a><a href="#schedule" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Broadcast schedule →</a><Link href="/news" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Newsroom →</Link><Link href="/ai#math" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Study & math assistant →</Link><Link href="/listen" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Listen to music →</Link></nav></div>
+            <div className="border-t border-white/10 pt-4"><h3 className="text-sm font-semibold">Explore RNN</h3><nav className="mt-3 space-y-2 text-sm"><a href="#channels" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Browse channels →</a><a href="#schedule" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Broadcast schedule →</a><Link href="/news" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Newsroom →</Link><Link href="/ai#math" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Study & math assistant →</Link><a href="#music-assistant" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Listen and draft a host intro →</a></nav></div>
             <p className="text-xs text-neutral-500">Community chat requires a moderated messaging service and is not enabled.</p>
           </aside>
 
         </div>
+
+        <MusicAssistant location="tv" tracks={tracks} catalogueState={musicState} />
 
         <section id="schedule" className="space-y-4 pt-6 border-t border-white/10">
           <div className="flex items-center justify-between">
@@ -256,27 +262,27 @@ export default function RedPlanetTVPage() {
           )}
         </section>
 
-        {/* Featured Music Video Grid */}
+        {/* Published music catalogue */}
         <div className="space-y-4 pt-6 border-t border-white/10">
           <div className="flex justify-between items-center">
-            <h3 className="text-lg font-black uppercase tracking-wider text-white font-sans">Syndicate Master Video Catalog</h3>
-            <Link href="/music" className="text-xs text-marsRed hover:underline font-bold">Explore All Master Audio →</Link>
+            <h3 className="text-lg font-black uppercase tracking-wider text-white font-sans">Published music</h3>
+            <Link href="/music" className="text-xs text-marsRed hover:underline font-bold">Browse all music →</Link>
           </div>
 
           {tracks.length === 0 ? (
             <p className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-sm text-neutral-400">
-              No published Red Planet releases are available yet. Approved music will appear here automatically from the Music catalogue.
+              {musicState === 'loading' ? 'Loading music…' : musicState === 'unavailable' ? 'Music catalogue unavailable.' : 'No published Red Planet releases are available yet.'}
             </p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {tracks.map((track, i) => (
-              <div
+              <button type="button" aria-label={'Play ' + track.title}
                 key={track.id}
                 onClick={() => {
                   setPlaylist(tracks);
                   playTrack(track);
                 }}
-                className="glass-panel p-4 rounded-2xl border border-white/10 hover:border-marsRed/50 transition-all cursor-pointer group"
+                className="glass-panel min-w-0 p-4 text-left rounded-2xl border border-white/10 hover:border-marsRed/50 transition-all cursor-pointer group"
               >
                 <div className="h-36 rounded-xl bg-gradient-to-br from-marsRed/30 to-neonCyan/20 mb-3 flex items-center justify-center font-bold text-xl text-white overflow-hidden relative group-hover:scale-[1.02] transition-transform border border-white/10">
                   {track.coverUrl ? (
@@ -291,7 +297,7 @@ export default function RedPlanetTVPage() {
                 </div>
                 <div className="font-bold text-sm text-white uppercase truncate font-sans">{track.title}</div>
                 <div className="text-xs text-neutral-400 truncate mt-0.5">{track.artist ?? 'Independent Artist'} · {track.album ?? 'Single'}</div>
-              </div>
+              </button>
             ))}
             </div>
           )}
