@@ -40,7 +40,7 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
       </head>
-      <body className="bg-obsidian text-white min-h-screen flex flex-col selection:bg-marsRed selection:text-white antialiased font-sans overflow-x-hidden">
+      <body className="bg-obsidian text-white min-h-screen flex flex-col xl:pl-72 selection:bg-marsRed selection:text-white antialiased font-sans overflow-x-hidden">
         <PlayerProvider>
           {/* Persistent Cinematic Navbar with Advanced Syndicate Channels & User Profile Gear */}
           <Navbar />
