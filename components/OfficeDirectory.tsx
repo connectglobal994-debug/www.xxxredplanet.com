@@ -16,16 +16,14 @@ const labels: Record<string, string> = {
 const empty = { platform: 'facebook' as Provider, label: '', address: '', id: '' };
 
 export function OfficeLinks({office}: {office: Office}) {
-  const youtube = office === 'win' ? '@kidsoulwin' : '@deblaq443';
-  const links = SOCIAL_LINKS.filter(item => item.url && (item.handle === youtube || labels[item.platform]) &&
+  const links = SOCIAL_LINKS.filter(item => item.url && Object.hasOwn(labels, item.platform) &&
     (office === 'win' || item.handle !== '@wwwinana'));
   return <section aria-label="Red Planet links" className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm">
     <p className="text-xs uppercase tracking-[.16em] text-neutral-400">Official links</p>
     {links.map(item => {
-      const channel = item.handle === youtube;
-      return <a key={item.platform} href={channel ? 'https://www.youtube.com/' + youtube : item.url!}
+      return <a key={item.platform} href={item.url!}
         rel="noopener noreferrer" target="_blank" className="text-neutral-100 decoration-white/30 underline-offset-4 hover:underline">
-        {channel ? 'YouTube ' + youtube : labels[item.platform]} <span aria-hidden="true" className="text-cyan-200">↗</span>
+        {labels[item.platform]} <span aria-hidden="true" className="text-cyan-200">↗</span>
       </a>;
     })}
   </section>;

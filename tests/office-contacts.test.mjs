@@ -41,10 +41,11 @@ test('invalid destinations, site actions and obvious credentials are refused', (
 test('office public links come from the repository directory and private saves stay separate from AI', () => {
   const read = path => readFileSync(new URL('../'+path,import.meta.url),'utf8');
   const view = read('components/OfficeWorkspace.tsx'), directory = read('components/OfficeDirectory.tsx');
-  for (const handle of ['@kidsoulwin','@deblaq443','@wwwinana','@pillar.alliance']) {
+  for (const handle of ['@wwwinana','@pillar.alliance']) {
     assert.ok(SOCIAL_LINKS.some(link => link.handle === handle && link.url));
   }
   assert.match(directory, /SOCIAL_LINKS.filter/);
+  assert.doesNotMatch(directory, /youtube\.com|@kidsoulwin|@deblaq443/);
   assert.match(view, /<OfficeDirectory key=\{office\} office=\{office\}/);
   assert.match(view, /<MusicAssistant key=\{office\} location=\{office\}/);
   assert.doesNotMatch(directory, /api\/chat|localStorage|sessionStorage|dangerouslySetInnerHTML|type="password"/);
