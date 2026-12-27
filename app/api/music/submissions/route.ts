@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { PRIVATE_MUSIC as PRIVATE_BUCKET } from '@/lib/musicStorage';
 import { getAuthenticatedUserId } from '@/lib/supabaseUser';
+import { verifyMusicObject, type MusicMediaType } from '@/lib/musicFormats';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,7 +62,7 @@ async function userRest<T>(url: string, anon: string, token: string, path: strin
   return (raw ? JSON.parse(raw) : undefined) as T;
 }
 
-async function verifyPrivateObject(url: string, anon: string, token: string, objectPath: string, maxBytes: number, expectedTypes: string[]) {
+async function verifyPrivateObject(url: string, anon: string, token: string, objectPath: string, mediaType: MusicMediaType, extension: string) {
   // Storage RLS ensures a caller can inspect only their own uploaded objects.
   const response = await fetch(
     url + '/storage/v1/object/info/' + PRIVATE_BUCKET + '/' + encodePath(objectPath),
@@ -72,16 +73,12 @@ async function verifyPrivateObject(url: string, anon: string, token: string, obj
     },
   );
   if (!response.ok) return { ok: false as const, error: 'Uploaded file was not found in private music storage.' };
-  const info = await response.json().catch(() => ({})) as {
-    size?: unknown; contentLength?: unknown; mimetype?: unknown; contentType?: unknown; metadata?: { size?: unknown; mimetype?: unknown; contentType?: unknown };
-  };
-  const sizeValue = Number(info.size ?? info.contentLength ?? info.metadata?.size ?? 0);
-  const mime = String(info.mimetype ?? info.contentType ?? info.metadata?.mimetype ?? info.metadata?.contentType ?? '').split(';')[0]?.trim().toLowerCase();
-  if (!Number.isFinite(sizeValue) || sizeValue <= 0 || sizeValue > maxBytes) {
-    return { ok: false as const, error: 'Uploaded file is empty or exceeds its size limit.' };
-  }
-  if (!mime || !expectedTypes.includes(mime)) return { ok: false as const, error: 'Uploaded file type does not match the declared format.' };
-  return { ok: true as const, size: sizeValue };
+  const info: unknown = await response.json().catch(() => ({}));
+  const check = verifyMusicObject(info, mediaType, extension);
+  if (!check.ok) return { ok: false as const, error: check.reason==='size'
+    ? 'Uploaded '+mediaType+' is empty or exceeds its size limit.'
+    : 'Uploaded '+mediaType+' format could not be verified against .'+extension+'. Export the file in a supported format and try again.' };
+  return { ok: true as const, size: check.size };
 }
 
 export async function GET(request: NextRequest) {
@@ -168,13 +165,11 @@ export async function POST(request: NextRequest) {
 
   let insertAttempted = false;
   try {
-    const audioCheck = await verifyPrivateObject(url, anon, token, audioPath, 50 * 1024 * 1024,
-      ['audio/mpeg','audio/wav','audio/x-wav','audio/mp4','audio/x-m4a','audio/aac','audio/ogg','audio/flac','audio/webm']);
+    const audioCheck = await verifyPrivateObject(url, anon, token, audioPath, 'audio', audioExtension);
     if (!audioCheck.ok) return jsonError(audioCheck.error, 400);
 
     if (artworkPath) {
-      const artworkCheck = await verifyPrivateObject(url, anon, token, artworkPath, 8 * 1024 * 1024,
-        ['image/jpeg','image/png','image/webp']);
+      const artworkCheck = await verifyPrivateObject(url, anon, token, artworkPath, 'artwork', artworkExtension);
       if (!artworkCheck.ok) {
         return jsonError(artworkCheck.error, 400);
       }
@@ -291,8 +286,7 @@ export async function PATCH(request: NextRequest) {
     if (!path || !path.startsWith(prefix) || !AUDIO_EXTENSIONS.has(path.slice(prefix.length))) {
       return jsonError('No eligible private draft was found.', 404);
     }
-    const check = await verifyPrivateObject(url, anon, token, path, 50 * 1024 * 1024,
-      ['audio/mpeg','audio/wav','audio/x-wav','audio/mp4','audio/x-m4a','audio/aac','audio/ogg','audio/flac','audio/webm']);
+    const check = await verifyPrivateObject(url, anon, token, path, 'audio', path.slice(prefix.length));
     if (!check.ok) return jsonError(check.error, 400);
     if (!await submitDraft(url, anon, token, profileId, id)) return jsonError('Draft status changed. Refresh the list.', 409);
     return NextResponse.json({ status: 'submitted', submissionId: id }, { headers: { 'Cache-Control': 'no-store' } });

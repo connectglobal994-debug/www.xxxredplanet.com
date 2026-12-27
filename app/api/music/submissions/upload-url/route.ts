@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { musicDeliveryUrl, PRIVATE_MUSIC as BUCKET } from '@/lib/musicStorage';
 import { getAuthenticatedUserId } from '@/lib/supabaseUser';
+import { musicExtension, musicMime, MUSIC_AUDIO_MAX, MUSIC_ARTWORK_MAX } from '@/lib/musicFormats';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -8,22 +9,6 @@ export const dynamic = 'force-dynamic';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const AUDIO_TYPES: Record<string, string[]> = {
-  'audio/mpeg': ['mp3'],
-  'audio/wav': ['wav'],
-  'audio/x-wav': ['wav'],
-  'audio/mp4': ['m4a', 'mp4'],
-  'audio/x-m4a': ['m4a'],
-  'audio/aac': ['aac'],
-  'audio/ogg': ['ogg'],
-  'audio/flac': ['flac'],
-  'audio/webm': ['webm'],
-};
-const ARTWORK_TYPES: Record<string, string[]> = {
-  'image/jpeg': ['jpg', 'jpeg'],
-  'image/png': ['png'],
-  'image/webp': ['webp'],
-};
 
 function jsonError(message: string, status: number) {
   return NextResponse.json({ error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -69,15 +54,15 @@ export async function POST(request: NextRequest) {
     return jsonError('Submission ID and valid file details are required.', 400);
   }
 
-  const extension = fileName.includes('.') ? fileName.split('.').pop()!.toLowerCase() : '';
-  const allowed = mediaType === 'audio' ? AUDIO_TYPES : ARTWORK_TYPES;
-  const maxBytes = mediaType === 'audio' ? 50 * 1024 * 1024 : 8 * 1024 * 1024;
-  if (!Number.isFinite(size) || size <= 0 || size > maxBytes) {
+  const extension = musicExtension(fileName);
+  const canonicalType = musicMime(mediaType, extension, contentType);
+  const maxBytes = mediaType === 'audio' ? MUSIC_AUDIO_MAX : MUSIC_ARTWORK_MAX;
+  if (!Number.isSafeInteger(size) || size <= 0 || size > maxBytes) {
     return jsonError(mediaType === 'audio' ? 'Audio files must be between 1 byte and 50 MB.' : 'Artwork files must be between 1 byte and 8 MB.', 413);
   }
-  if (!Object.hasOwn(allowed, contentType) || !allowed[contentType]?.includes(extension)) {
+  if (!canonicalType) {
     return jsonError(mediaType === 'audio'
-      ? 'Unsupported audio format. Use MP3, WAV, M4A, AAC, OGG or FLAC.'
+      ? 'Audio filename and file type must match. Export as MP3, WAV, M4A, AAC, OGG, FLAC or WebM.'
       : 'Artwork must be a JPEG, PNG or WebP image.', 400);
   }
 
@@ -111,6 +96,7 @@ export async function POST(request: NextRequest) {
       mediaType,
       objectPath,
       uploadUrl: signedUploadUrl,
+      contentType: canonicalType,
       expiresInSeconds: 7200,
       maxBytes,
     }, { headers: { 'Cache-Control': 'no-store' } });
