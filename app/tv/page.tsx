@@ -9,9 +9,11 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { Track } from '@/lib/tracks';
+import type { Track } from '@/lib/tracks';
+import MusicAssistant from '@/components/MusicAssistant';
 import { usePlayer } from '@/context/PlayerContext';
 import RNNBroadcastHeader from '@/components/tv/RNNBroadcastHeader';
+import TVVideoPlayer from '@/components/tv/TVVideoPlayer';
 
 interface BroadcastProgram {
   id: string;
@@ -51,7 +53,7 @@ interface TVArticle {
 const DEFAULT_CHANNEL: BroadcastChannel = {
   id: 'no-channel',
   title: 'No published channel available',
-  subtitle: 'The TV catalogue is connected. A producer must publish a channel to start broadcasting.',
+  subtitle: 'A producer must publish a channel to start broadcasting.',
   description: null,
   category: 'general',
   channelType: 'on_demand',
@@ -62,16 +64,19 @@ const DEFAULT_CHANNEL: BroadcastChannel = {
 };
 
 export default function RedPlanetTVPage() {
-  const { currentTrack, isPlaying, playTrack, setPlaylist } = usePlayer();
+  const { playTrack, setPlaylist } = usePlayer();
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [musicState, setMusicState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [mounted, setMounted] = useState(false);
   
   const [channels, setChannels] = useState<BroadcastChannel[]>([]);
   const [articles, setArticles] = useState<TVArticle[]>([]);
   const [tvStatus, setTVStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [activeChannel, setActiveChannel] = useState<BroadcastChannel>(DEFAULT_CHANNEL);
+  const [playback,setPlayback]=useState<'waiting'|'playing'|'paused'|'error'>('waiting');
   const [showLyricsModal, setShowLyricsModal] = useState(false);
-  const chatMessages: { user: string; text: string }[] = [];
+  const [channelQuery,setChannelQuery]=useState("");
+  const filteredChannels=channels.filter(c=>(c.title+" "+c.category+" "+(c.currentProgram?.title||"")).toLowerCase().includes(channelQuery.trim().toLowerCase()));
   const scheduledPrograms = channels
     .flatMap((channel) => channel.programs.map((program) => ({ ...program, channelTitle: channel.title })))
     .filter((program) => Boolean(program.scheduledAt))
@@ -86,10 +91,12 @@ export default function RedPlanetTVPage() {
         const publishedTracks = Array.isArray(data.tracks) ? data.tracks as Track[] : [];
         setTracks(publishedTracks);
         setPlaylist(publishedTracks);
+        setMusicState('ready');
       })
       .catch(() => {
         setTracks([]);
         setPlaylist([]);
+        setMusicState('unavailable');
       });
 
     fetch('/api/tv', { cache: 'no-store' })
@@ -99,7 +106,7 @@ export default function RedPlanetTVPage() {
         const publishedChannels = Array.isArray(data.channels) ? data.channels as BroadcastChannel[] : [];
         setChannels(publishedChannels);
         setArticles(Array.isArray(data.articles) ? data.articles as TVArticle[] : []);
-        setActiveChannel(publishedChannels[0] ?? DEFAULT_CHANNEL);
+        setActiveChannel(previous=>publishedChannels.find(c=>c.id===previous.id)??publishedChannels[0]??DEFAULT_CHANNEL);
         setTVStatus('ready');
       })
       .catch(() => {
@@ -118,6 +125,7 @@ export default function RedPlanetTVPage() {
     <main className="flex-1 flex flex-col min-h-screen bg-deepSpace text-text-primary pb-32 font-mono">
       
       <RNNBroadcastHeader />
+      <div className="mx-auto w-full max-w-7xl px-6 pt-3 text-right"><button type="button" onClick={()=>window.location.reload()} className="mr-4 text-xs text-neutral-400 hover:text-white">Refresh catalogue</button><Link href="/admin/tv" className="text-xs text-neutral-400 hover:text-white">Producer studio</Link></div>
 
       <div className="flex-1 flex flex-col max-w-7xl mx-auto w-full px-6 py-6 space-y-6">
 
@@ -128,14 +136,7 @@ export default function RedPlanetTVPage() {
           <div className="lg:col-span-2 space-y-4">
             <div className="relative aspect-video rounded-3xl overflow-hidden bg-black border border-white/20 shadow-2xl group flex items-center justify-center">
               {activeChannel.videoUrl ? (
-                <video
-                  src={activeChannel.videoUrl}
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                  className="w-full h-full object-cover"
-                />
+                <TVVideoPlayer key={activeChannel.videoUrl} source={activeChannel.videoUrl} poster={activeChannel.posterUrl??undefined} live={activeChannel.channelType==='live'} onStatus={setPlayback}/>
               ) : (
                 <div className="absolute inset-0 bg-gradient-to-br from-obsidian via-deepSpace to-marsRed/20 flex flex-col items-center justify-center space-y-3">
                   <span className="text-4xl">🛰️</span>
@@ -146,7 +147,7 @@ export default function RedPlanetTVPage() {
               {/* HUD Telemetry Overlay */}
               <div className="absolute top-4 left-4 right-4 flex justify-between items-center pointer-events-none">
                 <div className="px-3 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-[10px] text-neonCyan flex items-center gap-2">
-                  <span className={`h-2 w-2 rounded-full ${activeChannel.videoUrl ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-500'}`} />
+                  <span className={`h-2 w-2 rounded-full ${playback==='playing' ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-500'}`} />
                   {activeChannel.channelType.replace('_', ' ').toUpperCase()}
                 </div>
                 <div className="px-3 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-[10px] text-white">
@@ -154,19 +155,21 @@ export default function RedPlanetTVPage() {
                 </div>
               </div>
 
-              {/* Bottom Video Controls */}
-              <div className="absolute bottom-4 left-4 right-4 flex justify-between items-center bg-black/60 backdrop-blur-md p-3 rounded-2xl border border-white/10 opacity-90">
+            </div>
+            {playback==='error' && activeChannel.videoUrl && <p role="alert" className="text-xs text-amber-200">Playback failed. Refresh the catalogue and try again. Your browser or the source may not support playback.</p>}
+              {/* Current programme status */}
+              <div className="flex w-full justify-between items-center bg-black/60 backdrop-blur-md p-3 rounded-2xl border border-white/10 opacity-90">
                 <div>
                   <div className="text-xs font-bold text-white uppercase font-sans">{activeChannel.title}</div>
                   <div className="text-[10px] text-neutral-400">{activeChannel.subtitle}</div>
                 </div>
                 <div className="px-3 py-1.5 rounded-xl text-[10px] uppercase font-bold border border-white/15 text-neutral-300">
-                  {activeChannel.videoUrl ? 'Media source ready' : 'No media source'}
+                  {!activeChannel.videoUrl?'No media source':playback==='playing'?'Playing':playback==='error'?'Playback unavailable':playback==='paused'?'Paused':'Ready to play'}
                 </div>
               </div>
-            </div>
 
             {/* Channel Selector Tray */}
+            <div className="flex flex-wrap items-center gap-3"><h2 className="font-semibold">Browse channels</h2><input aria-label="Search TV channels" value={channelQuery} onChange={e=>setChannelQuery(e.target.value)} placeholder="Search channel or programme" className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm"/></div>
             <div id="channels" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {channels.length === 0 ? (
                 <div className="sm:col-span-2 lg:col-span-4 rounded-2xl border border-dashed border-white/15 p-6 text-center text-xs text-neutral-400">
@@ -176,13 +179,13 @@ export default function RedPlanetTVPage() {
                       ? 'TV catalogue unavailable. The server connection needs attention.'
                       : 'No published TV channels yet. A TV producer must publish a channel and programme.'}
                 </div>
-              ) : channels.map((channel) => {
+              ) : filteredChannels.length===0 ? <p className="col-span-full text-sm text-neutral-400">No matching channels.</p> : filteredChannels.map((channel) => {
                 const isActive = activeChannel.id === channel.id;
                 return (
                   <button
                     key={channel.id}
                     type="button"
-                    onClick={() => setActiveChannel(channel)}
+                    onClick={() => {setActiveChannel(channel);setPlayback('waiting');}}
                     className={`p-4 rounded-2xl border transition-all text-left flex flex-col justify-between gap-2 ${
                       isActive
                         ? 'bg-marsRed/20 border-marsRed shadow-mars text-white'
@@ -203,41 +206,15 @@ export default function RedPlanetTVPage() {
             </div>
           </div>
 
-          {/* Right Column: Live Syndicate Chat & Neural Feed */}
-          <div className="glass-panel rounded-3xl border border-white/15 p-5 flex flex-col justify-between h-[500px] lg:h-auto bg-obsidian/80">
-            <div className="space-y-3 pb-3 border-b border-white/10">
-              <div className="flex justify-between items-center">
-                <span className="text-xs uppercase font-bold text-marsRed">💬 Syndicate Broadcast Chat</span>
-                <span className="text-[10px] text-amber-300 flex items-center gap-1">
-                  <span className="h-1.5 w-1.5 rounded-full bg-amber-300" />
-                  Chat not connected
-                </span>
-              </div>
-              <p className="text-[10px] text-neutral-400">Encrypted transmission channel for syndicate members, founders, and visitors.</p>
-            </div>
-
-            {/* Chat Messages Log */}
-            <div className="flex-1 overflow-y-auto py-4 space-y-3 pr-1">
-              {chatMessages.length === 0 ? (
-                <p className="text-xs text-neutral-400 leading-relaxed">
-                  Audience chat has no live backend connection yet. Messages are not being sent or stored here.
-                </p>
-              ) : chatMessages.map((msg, i) => (
-                <div key={i} className="text-xs space-y-0.5">
-                  <div className="flex justify-between items-center">
-                    <span className="font-bold text-neonCyan">{msg.user}</span>
-                  </div>
-                  <p className="text-neutral-300 text-[11px] leading-relaxed">{msg.text}</p>
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-3 border-t border-white/10 text-[10px] text-neutral-500">
-              Moderated community chat will appear here when its backend and moderation controls are deployed.
-            </div>
-          </div>
+          <aside className="rounded-3xl border border-white/10 bg-[#10131c] p-5 space-y-5">
+            <div><h2 className="text-xl font-semibold">Now showing</h2><p className="mt-2 text-sm text-neutral-300">{activeChannel.currentProgram?.title||'No published programme selected'}</p><p className="mt-2 text-sm text-neutral-400">{activeChannel.currentProgram?.description||activeChannel.description||'Explore the published channel catalogue.'}</p></div>
+            <div className="border-t border-white/10 pt-4"><h3 className="text-sm font-semibold">Explore RNN</h3><nav className="mt-3 space-y-2 text-sm"><a href="#channels" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Browse channels →</a><a href="#schedule" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Broadcast schedule →</a><Link href="/news" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Newsroom →</Link><Link href="/ai#math" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Study & math assistant →</Link><a href="#music-assistant" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Listen and draft a host intro →</a></nav></div>
+            <p className="text-xs text-neutral-500">Community chat requires a moderated messaging service and is not enabled.</p>
+          </aside>
 
         </div>
+
+        <MusicAssistant location="tv" tracks={tracks} catalogueState={musicState} />
 
         <section id="schedule" className="space-y-4 pt-6 border-t border-white/10">
           <div className="flex items-center justify-between">
@@ -285,27 +262,27 @@ export default function RedPlanetTVPage() {
           )}
         </section>
 
-        {/* Featured Music Video Grid */}
+        {/* Published music catalogue */}
         <div className="space-y-4 pt-6 border-t border-white/10">
           <div className="flex justify-between items-center">
-            <h3 className="text-lg font-black uppercase tracking-wider text-white font-sans">Syndicate Master Video Catalog</h3>
-            <Link href="/music" className="text-xs text-marsRed hover:underline font-bold">Explore All Master Audio →</Link>
+            <h3 className="text-lg font-black uppercase tracking-wider text-white font-sans">Published music</h3>
+            <Link href="/music" className="text-xs text-marsRed hover:underline font-bold">Browse all music →</Link>
           </div>
 
           {tracks.length === 0 ? (
             <p className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-sm text-neutral-400">
-              No published Red Planet releases are available yet. Approved music will appear here automatically from the Music catalogue.
+              {musicState === 'loading' ? 'Loading music…' : musicState === 'unavailable' ? 'Music catalogue unavailable.' : 'No published Red Planet releases are available yet.'}
             </p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {tracks.map((track, i) => (
-              <div
+              <button type="button" aria-label={'Play ' + track.title}
                 key={track.id}
                 onClick={() => {
                   setPlaylist(tracks);
                   playTrack(track);
                 }}
-                className="glass-panel p-4 rounded-2xl border border-white/10 hover:border-marsRed/50 transition-all cursor-pointer group"
+                className="glass-panel min-w-0 p-4 text-left rounded-2xl border border-white/10 hover:border-marsRed/50 transition-all cursor-pointer group"
               >
                 <div className="h-36 rounded-xl bg-gradient-to-br from-marsRed/30 to-neonCyan/20 mb-3 flex items-center justify-center font-bold text-xl text-white overflow-hidden relative group-hover:scale-[1.02] transition-transform border border-white/10">
                   {track.coverUrl ? (
@@ -320,7 +297,7 @@ export default function RedPlanetTVPage() {
                 </div>
                 <div className="font-bold text-sm text-white uppercase truncate font-sans">{track.title}</div>
                 <div className="text-xs text-neutral-400 truncate mt-0.5">{track.artist ?? 'Independent Artist'} · {track.album ?? 'Single'}</div>
-              </div>
+              </button>
             ))}
             </div>
           )}

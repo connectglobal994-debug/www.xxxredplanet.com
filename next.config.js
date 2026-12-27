@@ -45,6 +45,13 @@ const nextConfig = {
     },
   },
 
+  async redirects() {
+    return [
+      { source: '/win-office.html', destination: '/office/win', permanent: false },
+      { source: '/deblaq-office.html', destination: '/office/deblaq', permanent: false },
+    ];
+  },
+
   // Security headers. External origins are limited to the services used by the browser portal.
   async headers() {
     return [
@@ -78,12 +85,19 @@ const nextConfig = {
               "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://esm.sh",
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
               "font-src 'self' https://fonts.gstatic.com",
-              "img-src 'self' data: blob: https://images.unsplash.com https://api.nasa.gov https://*.public.blob.vercel-storage.com",
-              "media-src 'self' blob: https://*.public.blob.vercel-storage.com",
-              "connect-src 'self' https://esm.sh https://*.public.blob.vercel-storage.com https://*.supabase.co wss://*.supabase.co",
+              "img-src 'self' data: blob: https://images.unsplash.com https://api.nasa.gov https://*.public.blob.vercel-storage.com https://*.supabase.co",
+              "media-src 'self' blob: https://*.public.blob.vercel-storage.com https://*.supabase.co https://*.mux.com",
+              "connect-src 'self' https://esm.sh https://*.public.blob.vercel-storage.com https://*.supabase.co wss://*.supabase.co https://*.mux.com",
               "frame-ancestors 'none'",
             ].join('; '),
           },
+        ],
+      },
+      {
+        source: '/account/recover',
+        headers: [
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'Cache-Control', value: 'private, no-store, max-age=0' },
         ],
       },
     ];

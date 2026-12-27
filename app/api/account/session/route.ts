@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server.js';
+import { databaseTargetAllowed } from '../../../../lib/deploymentDatabase.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -7,6 +8,16 @@ const baseUrl = () => process.env.SUPABASE_URL?.replace(/\/$/, '');
 const publicKey = () => process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY;
 const accessCookie = 'rp_access_token';
 const refreshCookie = 'rp_refresh_token';
+const REFRESH_MAX_AGE = 60 * 60 * 24 * 30;
+
+function sameOriginMutation(request: NextRequest) {
+  const origin = request.headers.get('origin');
+  return request.headers.get('sec-fetch-site') !== 'cross-site' && (!origin || origin === new URL(request.url).origin);
+}
+
+function validUser(value: unknown): value is { id: string; email?: string } {
+  return value !== null && typeof value === 'object' && typeof (value as {id?: unknown}).id === 'string' && (value as {id: string}).id.length > 0;
+}
 
 function privateJson(body: unknown, init: ResponseInit = {}) {
   const headers = new Headers(init.headers);
@@ -24,8 +35,8 @@ function setSessionCookies(response: NextResponse, accessToken: string, refreshT
     sameSite: 'lax' as const,
     path: '/',
   };
-  response.cookies.set(accessCookie, accessToken, { ...options, maxAge: Math.max(60, Math.min(expiresIn, 3600)) });
-  response.cookies.set(refreshCookie, refreshToken, { ...options, maxAge: 60 * 60 * 24 * 365 });
+  response.cookies.set(accessCookie, accessToken, { ...options, maxAge: Math.max(0, Math.min(Number.isFinite(expiresIn) ? Math.floor(expiresIn) : 3600, 3600)) });
+  response.cookies.set(refreshCookie, refreshToken, { ...options, maxAge: REFRESH_MAX_AGE });
 }
 
 function clearSessionCookies(response: NextResponse) {
@@ -52,6 +63,8 @@ type SessionBody = {
  * HttpOnly cookies. Client-provided user IDs or metadata are never trusted.
  */
 export async function POST(request: NextRequest) {
+  if (!databaseTargetAllowed(process.env, new URL(request.url).hostname)) return privateJson({ error: 'Production account configuration is not ready.' }, { status: 503 });
+  if (!sameOriginMutation(request)) return privateJson({ error: 'Cross-origin account request rejected.' }, { status: 403 });
   const url = baseUrl();
   const key = publicKey();
   if (!url || !key) {
@@ -59,7 +72,11 @@ export async function POST(request: NextRequest) {
   }
 
   let body: SessionBody;
-  try { body = await request.json() as SessionBody; }
+  try {
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected object');
+    body = parsed as SessionBody;
+  }
   catch { return privateJson({ error: 'A valid JSON body is required.' }, { status: 400 }); }
 
   const suppliedAccessToken = typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
@@ -82,7 +99,7 @@ export async function POST(request: NextRequest) {
       }
 
       const user = await verified.json() as { id?: unknown; email?: unknown };
-      if (typeof user.id !== 'string') {
+      if (!validUser(user)) {
         return privateJson({ error: 'Your existing account session is invalid. Please sign in again.' }, { status: 401 });
       }
 
@@ -105,8 +122,8 @@ export async function POST(request: NextRequest) {
 
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 254) : '';
   const password = typeof body.password === 'string' ? body.password : '';
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 8 || password.length > 128) {
-    return privateJson({ error: 'Enter a valid email and a password of at least 8 characters.' }, { status: 400 });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length === 0 || password.length > 128) {
+    return privateJson({ error: 'Enter a valid email and password.' }, { status: 400 });
   }
 
   try {
@@ -125,11 +142,14 @@ export async function POST(request: NextRequest) {
       msg?: string;
       message?: string;
       error_description?: string;
+      error_code?: string;
+      code?: string;
     };
-    if (!upstream.ok || !data.access_token || !data.refresh_token) {
-      return privateJson({
-        error: data.error_description || data.msg || data.message || 'Sign-in failed. Check your credentials and email verification.',
-      }, { status: 401 });
+    if (!upstream.ok || typeof data?.access_token !== 'string' || !data.access_token || typeof data?.refresh_token !== 'string' || !data.refresh_token || !validUser(data?.user)) {
+      const status = upstream.status === 429 ? 429 : upstream.status >= 500 ? 502 : 401;
+      const code = data?.error_code || data?.code;
+      const unconfirmed = code === 'email_not_confirmed';
+      return privateJson({ error: unconfirmed ? 'Your email is not confirmed. Request a new confirmation link.' : status === 429 ? 'Too many attempts. Try again later.' : status === 502 ? 'Account service is temporarily unavailable.' : 'Sign-in failed. Check your credentials and email verification.', ...(unconfirmed ? { code: 'email_not_confirmed' } : {}) }, { status });
     }
     const response = privateJson({ ok: true, user: { id: data.user?.id } });
     setSessionCookies(response, data.access_token, data.refresh_token, data.expires_in ?? 3600);
@@ -140,6 +160,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  if (!databaseTargetAllowed(process.env, new URL(request.url).hostname)) return privateJson({ error: 'Production account configuration is not ready.' }, { status: 503 });
   const token = request.cookies.get(accessCookie)?.value;
   const refreshToken = request.cookies.get(refreshCookie)?.value;
   if (!baseUrl() || !publicKey()) return privateJson({ authenticated: false }, { status: 200 });
@@ -157,7 +178,7 @@ export async function GET(request: NextRequest) {
   try {
     if (token) {
       const user = await readUser(token);
-      if (user) return privateJson({ authenticated: true, user: { id: user.id, email: user.email } });
+      if (validUser(user)) return privateJson({ authenticated: true, user: { id: user.id, email: user.email } });
     }
     if (refreshToken) {
       const refreshed = await fetch(`${baseUrl()}/auth/v1/token?grant_type=refresh_token`, {
@@ -168,7 +189,7 @@ export async function GET(request: NextRequest) {
         signal: AbortSignal.timeout(8000),
       });
       const data = await refreshed.json() as { access_token?: string; refresh_token?: string; expires_in?: number; user?: { id?: string; email?: string } };
-      if (refreshed.ok && data.access_token && data.refresh_token) {
+      if (refreshed.ok && typeof data?.access_token === 'string' && data.access_token && typeof data?.refresh_token === 'string' && data.refresh_token && validUser(data?.user)) {
         const response = privateJson({ authenticated: true, user: { id: data.user?.id, email: data.user?.email } });
         setSessionCookies(response, data.access_token, data.refresh_token, data.expires_in ?? 3600);
         return response;
@@ -183,14 +204,16 @@ export async function GET(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  if (!sameOriginMutation(request)) return privateJson({ error: 'Cross-origin account request rejected.' }, { status: 403 });
   const token = request.cookies.get(accessCookie)?.value;
   const url = baseUrl();
   const key = publicKey();
-  if (token && url && key) {
+  if (token && url && key && databaseTargetAllowed(process.env, new URL(request.url).hostname)) {
     await fetch(`${url}/auth/v1/logout`, {
       method: 'POST',
       headers: { apikey: key, Authorization: `Bearer ${token}` },
       cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
     }).catch(() => undefined);
   }
   const response = privateJson({ ok: true });

@@ -1,89 +1,28 @@
 // app/ai/page.tsx
 //
-// Enterprise-Grade Red Planet Neural AI Core & Autonomous Command Center
-// Founders: Deblaq & Win | Core Builder: Deblaq
-// Intelligent layer featuring live news digestion, workflow automations, performance signals,
-// and real-time neural chat integration across the Red Planet ecosystem.
+// Red Planet chat workspace: authorized conversation storage and explicit model consent.
 
 'use client';
+import {COURSES} from '@/lib/academyCurriculum';
 
 import { useState, useRef, useEffect } from 'react';
+import Image from 'next/image';
+import {savedDestination} from '@/lib/aiShortcuts';
+import {preparePhoto} from '@/components/ai/preparePhoto';
+import VoiceRecorder from '@/components/ai/VoiceRecorder';
+import { normalizedMime, isMediaMime, attachmentValid } from '@/lib/aiAttachments';
+import { type AnswerDepth, type ModelAccess } from '@/lib/aiModelAccess';
 
-type Message = { id: string; role: 'user' | 'assistant'; content: string; mode?: string; provider?: string; sources?: Array<{ title: string; course_code: string }> };
+type Message = { destination?:string; photoShared?: boolean; id: string; role: 'user' | 'assistant'; content: string; mode?: string; provider?: string; sources?: Array<{ title: string; course_code: string }> };
 type AttachedFile = { id: string; name: string; mimeType: string };
 
-type Automation = {
-  id: string;
-  workflow_key: string;
-  name: string;
-  category: string;
-  description: string;
-  integration_key: string;
-  trigger_type: string;
-  trigger_config: Record<string, unknown>;
-  requires_approval: boolean;
-  enabled: boolean;
-  status: 'needs_setup' | 'draft' | 'enabled' | 'paused' | 'error';
-  last_run_at: string | null;
-};
-
-type AccountIdentity = {
-  authenticated?: boolean;
-  roles?: string[];
-  isAdministrator?: boolean;
-};
-
 type AIProvider = { id: string; name: string; configured: boolean };
+type Conversation = {id:string;title:string;mode?:string};
+type SavedMessage = {id:string;role:'user'|'assistant';content:string;provider?:string;metadata?:{destination?:string;photoShared?:boolean;sources?:Array<{title:string;course_code:string}>}};
+const CAREER_PROMPT = 'Act as a career preparation coach. Ask me what kind of work I want and what skills I actually have. Suggest a realistic learning plan and interview practice. Do not invent qualifications, guarantee a job, or submit any application.';
+const SUGGESTIONS=[{label:'Career coach',prompt:CAREER_PROMPT},{label:'Research',prompt:'Help me plan research on a topic, with clear questions and sources to verify.'},{label:'Creative',prompt:'Help me draft an original creative campaign brief for Red Planet.'},{label:'Engineering',prompt:'Help me create a deployment acceptance checklist for a web application.'},{label:'Learning',prompt:'Explain the next steps in learning automation and AI engineering.'}];
 
-type Feature = {
-  icon: string;
-  title: string;
-  description: string;
-  gradient: string;
-};
-
-const FEATURES: Feature[] = [
-  {
-    icon: 'ti-news',
-    title: 'Live news digest',
-    description: 'Pulls and summarizes stories relevant to your brand, music rollouts, and algorithmic trading operations, refreshed continuously.',
-    gradient: 'gradient-mars',
-  },
-  {
-    icon: 'ti-bolt',
-    title: 'Automation workflows',
-    description: 'Plan workflow triggers, draft content and route approvals. External actions remain disabled until their integrations are configured.',
-    gradient: 'gradient-violet',
-  },
-  {
-    icon: 'ti-message-2',
-    title: 'Conversational assistant',
-    description: 'Ask questions about your content, schedule, or performance and get direct answers backed by the neural core.',
-    gradient: 'gradient-sky',
-  },
-  {
-    icon: 'ti-chart-line',
-    title: 'Performance signals',
-    description: 'Shows live platform health and catalogue checks. Social engagement and music performance metrics appear only after their provider accounts are connected.',
-    gradient: 'gradient-amber',
-  },
-];
-
-const INITIAL_MESSAGES: Message[] = [
-  {
-    id: 'm1',
-    role: 'assistant',
-    content:
-      "Welcome to Red Planet AI. Offline reference mode is available at no model cost. Sign in to retrieve approved Red Planet training material. These are source excerpts, not AI-generated answers.",
-  },
-];
-
-const STEPS = [
-  { step: '01', title: 'Connect your sources', description: 'Link your content channels, news feeds, and team tools.' },
-  { step: '02', title: 'Set your automations', description: 'Define triggers and the actions that should follow them.' },
-  { step: '03', title: 'Run approved workflows', description: 'Once integrations and scheduled workers are configured, jobs can monitor approved sources and act within defined permissions.' },
-  { step: '04', title: 'Review and refine', description: 'Check what it did, approve drafts, and adjust automations over time.' },
-];
+const INITIAL_MESSAGES: Message[] = [{id:'m1',role:'assistant',content:"What would you like to work on?"}];
 
 export default function RedPlanetAIPage() {
   const [messages, setMessages] = useState<Message[]>(INITIAL_MESSAGES);
@@ -93,21 +32,36 @@ export default function RedPlanetAIPage() {
   const [authenticated, setAuthenticated] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<AttachedFile[]>([]);
+  const [mediaAvailable,setMediaAvailable]=useState(false);
+  const [imageAvailable,setImageAvailable]=useState(false);
+  const [photo,setPhoto]=useState<string|null>(null);
+  const [voiceDraft,setVoiceDraft]=useState(false);
+  const photoPicker=useRef<HTMLInputElement>(null);
+  const filePicker=useRef<HTMLInputElement>(null);
+  const [mediaConsent,setMediaConsent]=useState(false);
   const [attachmentBusy, setAttachmentBusy] = useState(false);
   const [attachmentMessage, setAttachmentMessage] = useState('');
   const [aiMode, setAiMode] = useState<'reference' | 'model'>('reference');
   const [providers, setProviders] = useState<AIProvider[]>([]);
+  const [modelAvailable,setModelAvailable]=useState(false);
+  const [activeProvider,setActiveProvider]=useState<string|null>(null);
+  const [usage,setUsage]=useState<ModelAccess|null>(null);
+  const [depth,setDepth]=useState<AnswerDepth>('balanced');
+  const [conversations,setConversations]=useState<Conversation[]>([]);
+  const [historyBusy,setHistoryBusy]=useState(false);
+  const [notice,setNotice]=useState('');
   const [error, setError] = useState<string | null>(null);
-  const [automations, setAutomations] = useState<Automation[]>([]);
-  const [automationLoading, setAutomationLoading] = useState(true);
-  const [automationError, setAutomationError] = useState('');
-  const [n8nConfigured, setN8nConfigured] = useState(false);
-  const [identity, setIdentity] = useState<AccountIdentity | null>(null);
-  const [automationActionId, setAutomationActionId] = useState<string | null>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const [accountId,setAccountId]=useState('');
+  const [pinned,setPinned]=useState<string[]>([]);
+  const [chatSearch,setChatSearch]=useState('');
+  const [libraryOpen,setLibraryOpen]=useState(false);
+  const [navigationOpen,setNavigationOpen]=useState(false);
+  const inputRef=useRef<HTMLTextAreaElement>(null);
+  const feedRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const feed=feedRef.current;
+    if(feed)feed.scrollTo({top:feed.scrollHeight,behavior:'smooth'});
   }, [messages, loading]);
 
   useEffect(() => {
@@ -115,145 +69,220 @@ export default function RedPlanetAIPage() {
     async function load() {
       try {
         const response = await fetch('/api/account/session', { cache: 'no-store' });
+        if(!response.ok)throw Error('Could not check account session.');
         const session = await response.json();
         if (!active) return;
         const signedIn = session.authenticated === true;
         setAuthenticated(signedIn);
         setSessionReady(true);
+        if (window.location.hash === '#career-coach') setInput(previous => previous || CAREER_PROMPT);
+        if (window.location.hash === '#math') setInput('Solve 2x + 3 = 11');
+        if (window.location.hash === '#academy') {
+          const code=new URL(window.location.href).searchParams.get('course');
+          const lesson=COURSES.find(c=>c.code===code)||COURSES[0];
+          setInput('Help me study '+lesson.title+'. Explain one concept, give a practical example, then ask me a practice question.');
+        }
         if (!signedIn) {
-          setAutomationLoading(false);
           return;
         }
 
-        const [identityResponse, automationResponse, providerResponse, conversationsResponse] = await Promise.all([
+        setHistoryBusy(true);
+        const [identityResponse, providerResponse, conversationsResponse] = await Promise.all([
           fetch('/api/account/identity', { cache: 'no-store' }),
-          fetch('/api/automations', { cache: 'no-store' }),
           fetch('/api/chat/status', { cache: 'no-store' }),
           fetch('/api/ai/conversations', { cache: 'no-store' }),
         ]);
         if (!active) return;
-        if (identityResponse.ok) setIdentity(await identityResponse.json() as AccountIdentity);
-        let availableProviders: AIProvider[] = [];
+        if (identityResponse.ok) {
+          const identity=await identityResponse.json();
+          if(typeof identity.user?.id==='string'){
+            const id=identity.user.id;setAccountId(id);
+            try {const saved=JSON.parse(localStorage.getItem('rp-ai-pins:'+id)||'[]');if(Array.isArray(saved))setPinned(saved.filter(x=>typeof x==='string'));}catch{}
+          }
+        }
         if (providerResponse.ok) {
-          const providerData = await providerResponse.json() as { providers?: AIProvider[] };
-          availableProviders = Array.isArray(providerData.providers) ? providerData.providers : [];
-          setProviders(availableProviders);
+          const providerData=await providerResponse.json() as {providers?:AIProvider[];modelModeAvailable?:boolean;mediaModeAvailable?:boolean;imageModeAvailable?:boolean;activeProvider?:string;usage?:ModelAccess};
+          setProviders(Array.isArray(providerData.providers)?providerData.providers:[]);
+          setModelAvailable(providerData.modelModeAvailable===true);
+          setMediaAvailable(providerData.mediaModeAvailable===true);
+          setImageAvailable(providerData.imageModeAvailable===true);
+          setActiveProvider(providerData.activeProvider??null);
+          setUsage(providerData.usage??null);
         }
         if (conversationsResponse.ok) {
-          const conversationData = await conversationsResponse.json() as { conversations?: Array<{ id: string; mode?: string }> };
-          const latest = Array.isArray(conversationData.conversations) ? conversationData.conversations[0] : null;
+          const conversationData = await conversationsResponse.json() as { conversations?: Conversation[] };
+          const savedChats=Array.isArray(conversationData.conversations)?conversationData.conversations:[];
+          setConversations(savedChats);
+          const latest=savedChats[0];
           if (latest?.id) {
             setConversationId(latest.id);
-            if (latest.mode === 'model' && availableProviders.some((provider) => provider.configured)) setAiMode('model');
+            // Opening a saved chat never silently restores consent to external model calls.
             const historyResponse = await fetch('/api/ai/conversations/' + latest.id + '/messages', { cache: 'no-store' });
+            if (!active) return;
             if (historyResponse.ok) {
-              const history = await historyResponse.json() as { messages?: Array<{ id: string; role: 'user' | 'assistant'; content: string; provider?: string; metadata?: { sources?: Array<{ title: string; course_code: string }> } }> };
+              const history = await historyResponse.json() as { messages?: Array<{ id: string; role: 'user' | 'assistant'; content: string; provider?: string; metadata?: { destination?:string; photoShared?:boolean; sources?: Array<{ title: string; course_code: string }> } }> };
               const saved = Array.isArray(history.messages) ? history.messages.map((item) => ({
                 id: item.id,
                 role: item.role,
                 content: item.content,
                 provider: item.provider,
+                photoShared:item.metadata?.photoShared===true,
+                destination:item.metadata?.destination,
                 sources: item.metadata?.sources || [],
               })) : [];
               setMessages([...INITIAL_MESSAGES, ...saved]);
             }
           }
         }
-        const automationData = await automationResponse.json();
-        if (!automationResponse.ok) throw new Error(automationData.error || 'Automation catalogue is unavailable.');
-        setAutomations(Array.isArray(automationData.workflows) ? automationData.workflows : []);
-        setN8nConfigured(automationData.integration?.configured === true);
       } catch (cause) {
-        if (active) setAutomationError(cause instanceof Error ? cause.message : 'Automation service is unavailable.');
+        if (active) setError(cause instanceof Error ? cause.message : 'Workspace unavailable.');
       } finally {
-        if (active) setAutomationLoading(false);
+        if (active) {setSessionReady(true);setHistoryBusy(false);}
       }
     }
     void load();
     return () => { active = false; };
   }, []);
 
-  async function sendMessage() {
-    const trimmed = input.trim();
-    if (!trimmed || loading || !sessionReady || !authenticated) return;
+  const hasMedia=attachments.some(a=>isMediaMime(a.mimeType));
+  const pro=usage?.tier==='pro';
+  const providerName=providers.find(p=>p.id===activeProvider)?.name??'the connected model';
+  const busy=loading||historyBusy||attachmentBusy;
+  const locked=busy||voiceDraft;
+  const mediaBlocked=(hasMedia&&aiMode==='model'&&(!mediaAvailable||!mediaConsent))
+    ||Boolean(photo&&(!imageAvailable||!pro||aiMode!=='model'||!mediaConsent));
+  const inputDisabled=!sessionReady||!authenticated||loading||historyBusy;
+  const noSend=inputDisabled||locked||(!input.trim()&&!attachments.length&&!photo)||mediaBlocked||(aiMode==='model'&&!modelAvailable);
+  const prompts=aiMode==='model'?SUGGESTIONS:[
+    {label:'Solve an equation',prompt:'Solve 2x + 3 = 11'},
+    {label:'Find a percentage',prompt:'What is 17% of 250?'},
+    {label:'Study a topic',prompt:'Explain the Red Planet operating standards.'},
+    {label:'Find my workspace',prompt:'Where can I submit music?'},
+  ];
 
-    const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: trimmed };
+  async function attachPhoto(file:File){
+    if(!authenticated||locked)return;
+    if(!pro||!imageAvailable||attachments.length||photo){
+      setError(!pro?'Image questions are available on Pro.':!imageAvailable?'Image analysis is currently unavailable.':'Send one image without other files.');
+      return;
+    }
+    setAttachmentBusy(true);setError(null);setMediaConsent(false);setNotice('');
+    try{
+      const preview=await preparePhoto(file);
+      setPhoto(preview);
+      inputRef.current?.focus();
+    }catch(cause){
+      setError(cause instanceof Error?cause.message:'Could not preview this image.');
+    }finally{setAttachmentBusy(false);}
+  }
+
+  function prefill(text:string){
+    if(input.trim()&&input!==text){
+      setNotice('Finish or clear your current draft first.');
+    }else{
+      setNotice('');setInput(text);
+    }
+    inputRef.current?.focus();
+  }
+
+  async function sendMessage() {
+    const trimmed = input.trim() || (photo?'Describe the image and explain the most important details.':'') || (attachments.length ? (aiMode==='model'&&hasMedia ? 'Transcribe or describe the attached media and answer any question in it.' : 'Review the attached file.') : '');
+    if (!trimmed || noSend) return;
+
+    const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: trimmed, photoShared:Boolean(photo) };
     const nextMessages = [...messages, userMsg];
     setMessages(nextMessages);
     setInput('');
     setLoading(true);
     setError(null);
+    setNotice('');
 
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: nextMessages.filter((m) => m.id !== 'm1').map((m) => ({ role: m.role, content: m.content })), allowExternalLLM: aiMode === 'model', conversationId, attachmentIds: attachments.map((item) => item.id) }),
+        body: JSON.stringify({messages:nextMessages.filter(m=>m.id!=='m1').slice(-20).map(m=>({role:m.role,content:m.role==='user'?m.content.slice(0,8000):m.content.slice(0,20000)})),allowExternalLLM:aiMode==='model',allowMediaProcessing:mediaConsent&&aiMode==='model',mediaProvider:activeProvider,photo:photo?.split(',')[1],answerDepth:depth,conversationId,attachmentIds:attachments.map(item=>item.id)}),
       });
 
       const data = await res.json();
 
-      if (!res.ok) {
-        setError(data.error ?? 'Neural link failure. Check system channels.');
-        setLoading(false);
+      if(typeof data.conversationId==='string')setConversationId(data.conversationId);
+      if(data.usage)setUsage(data.usage);
+      if(!res.ok){
+        setMessages(messages);setInput(input);setMediaConsent(false);
+        setError(data.error??'The assistant could not respond.');
+        if(data.status==='AI_PROVIDER_UNAVAILABLE')setNotice('Your request was counted. Check the saved chat before trying again.');
         return;
       }
-
-      if (typeof data.conversationId === 'string') setConversationId(data.conversationId);
-      setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: data.reply, mode: data.mode, provider: data.source, sources: Array.isArray(data.sources) ? data.sources : [] }]);
-      setAttachments([]);
+      if(typeof data.reply!=='string')throw new Error('Invalid assistant answer');
+      setNotice([data.saved===false?'This answer could not be completely saved; copy it if needed.':'',data.contextLimited?'Some earlier context or excerpts were shortened to fit your plan.':'',data.outputLimited?'The answer reached the output allowance. Ask a follow-up to continue.':''].filter(Boolean).join(' '));
+      void refreshConversations();
+      setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: data.reply,destination:data.destination, mode: data.mode, provider: data.source, sources: Array.isArray(data.sources) ? data.sources : [] }]);
+      setAttachments([]);setPhoto(null);setMediaConsent(false);
       setAttachmentMessage('');
     } catch {
-      setError('Could not reach the Red Planet neural cluster. Check connection and try again.');
+      setMessages(messages);setInput(input);setMediaConsent(false);
+      setError('Connection interrupted. Check the saved chat before resending.');
     } finally {
       setLoading(false);
     }
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       sendMessage();
     }
   }
 
-  async function startNewConversation() {
-    try {
-      const response = await fetch('/api/ai/conversations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: 'New conversation', mode: aiMode }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Could not start a new conversation.');
-      setConversationId(data.conversation.id);
-      setMessages(INITIAL_MESSAGES);
-      setAttachments([]);
-      setError(null);
-      setAttachmentMessage('New private conversation started.');
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not start a new conversation.');
-    }
+  async function refreshConversations(){
+    try{const r=await fetch('/api/ai/conversations',{cache:'no-store'});if(r.ok){const d=await r.json();if(Array.isArray(d.conversations))setConversations(d.conversations);}}catch{}
   }
-
+  async function openConversation(id:string){
+    if(!id||locked)return;
+    setHistoryBusy(true);setError(null);setNotice('');
+    try{
+      const r=await fetch('/api/ai/conversations/'+encodeURIComponent(id)+'/messages',{cache:'no-store'});
+      const d=await r.json() as {messages?:SavedMessage[];error?:string};
+      if(!r.ok||!Array.isArray(d.messages))throw new Error(d.error||'Could not load conversation.');
+      setNavigationOpen(false);setConversationId(id);setMessages([...INITIAL_MESSAGES,...d.messages.map(m=>({...m,destination:m.metadata?.destination,photoShared:m.metadata?.photoShared===true,sources:m.metadata?.sources||[]}))]);setAiMode('reference');setAttachments([]);setPhoto(null);setMediaConsent(false);setAttachmentMessage('');setInput('');
+    }catch(cause){setError(cause instanceof Error?cause.message:'Could not load conversation.');}finally{setHistoryBusy(false);}
+  }
+  function exportConversation(){
+    const content=messages.filter(m=>m.id!=='m1').map(m=>m.role.toUpperCase()+'\n'+m.content).join('\n\n---\n\n');
+    const url=URL.createObjectURL(new Blob([content],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='red-planet-conversation.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setNotice('Conversation export prepared.');
+  }
+  async function copyAnswer(content:string){try{await navigator.clipboard.writeText(content);setNotice('Answer copied.');}catch{setNotice('Clipboard is unavailable; select the answer text to copy.');}}
+  function startNewConversation() {
+    if(!authenticated||locked)return;
+    setNavigationOpen(false);setConversationId(null);setMessages(INITIAL_MESSAGES);setAttachments([]);setPhoto(null);setMediaConsent(false);
+    setError(null);setInput('');setAttachmentMessage('');setNotice('');setAiMode('reference');inputRef.current?.focus();
+  }
+  function togglePin(id:string){
+    if(!accountId)return;
+    const next=pinned.includes(id)?pinned.filter(p=>p!==id):[id,...pinned];
+    try {localStorage.setItem('rp-ai-pins:'+accountId,JSON.stringify(next));setPinned(next);}catch{setNotice('Device pin storage is unavailable.');}
+  }
   async function uploadAttachment(file: File) {
-    if (!authenticated || attachmentBusy) return;
+    if (!authenticated || busy || photo || attachments.length>=3) return false;
     setAttachmentBusy(true);
     setAttachmentMessage('Preparing private upload…');
     setError(null);
     try {
       const extension = file.name.split('.').pop()?.toLowerCase() || '';
       const inferredMime: Record<string, string> = {
-        txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown', csv: 'text/csv', json: 'application/json',
+        txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown', csv: 'text/csv', json: 'application/json', mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',mp4:'video/mp4',webm:'video/webm',
       };
-      const contentType = file.type || inferredMime[extension] || '';
-      if (!contentType) throw new Error('Choose a TXT, Markdown, CSV or JSON file.');
+      const contentType = normalizedMime(file.type || inferredMime[extension] || '');
+      if (!attachmentValid(file.name,contentType,file.size,pro)) throw new Error('Choose text up to 10 MiB, audio up to '+(pro?'10':'2')+' MiB or video up to 6 MiB.');
+      if(isMediaMime(contentType)&&hasMedia)throw new Error('Attach one audio or video clip per message.');
+      setMediaConsent(false);
       let activeConversationId = conversationId;
       if (!activeConversationId) {
         const created = await fetch('/api/ai/conversations', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: 'New conversation', mode: aiMode }),
+          body: JSON.stringify({ title: input.trim().slice(0,90)||(isMediaMime(contentType)?'Voice & media':'Document review'), mode: aiMode }),
         });
         const createdData = await created.json();
         if (!created.ok) throw new Error(createdData.error || 'Could not prepare conversation storage.');
@@ -293,205 +322,91 @@ export default function RedPlanetAIPage() {
       if (!finalizeResponse.ok) throw new Error(finalized.error || 'Could not save attachment metadata.');
       const attachment = finalized.attachment as { id: string; original_filename: string; mime_type: string };
       setAttachments((current) => [...current, { id: attachment.id, name: attachment.original_filename, mimeType: attachment.mime_type }].slice(-3));
-      setAttachmentMessage('Saved privately: ' + attachment.original_filename + '. Add a question and transmit to analyse it in AI model mode.');
+      setAttachmentMessage('Saved in your private files.');
+      return true;
     } catch (cause) {
       setAttachmentMessage('');
       setError(cause instanceof Error ? cause.message : 'Could not upload this file.');
+      return false;
     } finally {
       setAttachmentBusy(false);
     }
   }
 
-  const canManageAutomations = (identity?.roles || []).some((role) =>
-    ['administrator', 'platform_owner', 'department_manager'].includes(role)
-  );
-
-  async function updateAutomation(workflow: Automation, nextStatus: 'enabled' | 'paused') {
-    if (!canManageAutomations || automationActionId) return;
-    setAutomationActionId(workflow.id);
-    setAutomationError('');
-    try {
-      const response = await fetch('/api/automations/' + workflow.id, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Could not update this workflow.');
-      setAutomations((current) => current.map((item) =>
-        item.id === workflow.id ? { ...item, ...data.workflow } : item
-      ));
-    } catch (cause) {
-      setAutomationError(cause instanceof Error ? cause.message : 'Could not update this workflow.');
-    } finally {
-      setAutomationActionId(null);
-    }
-  }
-
-  function statusLabel(workflow: Automation) {
-    if (workflow.status === 'enabled' && workflow.enabled && n8nConfigured) return 'Connected · enabled';
-    if (workflow.status === 'paused') return 'Paused';
-    if (workflow.status === 'error') return 'Error · check logs';
-    if (workflow.status === 'draft') return 'Draft';
-    return 'Needs setup';
-  }
-
-  return (
-    <main className="flex-1 flex flex-col px-6 py-8 max-w-5xl mx-auto w-full min-h-screen space-y-16 font-mono">
-      
-      {/* Header Command Area */}
-      <header className="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-white/10 pb-6 gap-4">
-        <div>
-          <div className="flex items-center gap-3">
-            <span className="h-3 w-3 rounded-full bg-neonCyan animate-ping" />
-            <h1 className="text-3xl font-black tracking-wider uppercase text-white font-sans">
-              Red Planet // <span className="text-neonCyan">Neural AI Core</span>
-            </h1>
+  const visibleChats=conversations.filter(c=>c.title.toLowerCase().includes(chatSearch.trim().toLowerCase())).sort((a,b)=>Number(pinned.includes(b.id))-Number(pinned.includes(a.id)));
+  return <main className="mx-auto w-full max-w-[1600px] px-3 py-4 sm:px-6 pb-28">
+    <div className="mb-3 flex items-center justify-between gap-3 lg:hidden"><button type="button" aria-expanded={navigationOpen} aria-controls="ai-chat-navigation" onClick={()=>setNavigationOpen(v=>!v)} className="rounded-lg border border-white/15 px-3 py-2 text-sm">{navigationOpen?'Close chats':'☰ Chats & projects'}</button><button type="button" disabled={!authenticated||locked} onClick={startNewConversation} className="rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold disabled:opacity-40">+ New chat</button></div>
+    <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
+      <aside id="ai-chat-navigation" aria-label="Chat navigation" className={(navigationOpen?'block':'hidden')+' lg:block rounded-2xl border border-white/10 bg-[#11131b] p-4 lg:self-start lg:sticky lg:top-4'}>
+        <a href="/ai" className="text-lg font-bold">Red Planet <span className="text-marsRed">AI</span></a>
+        <button type="button" disabled={!authenticated||locked} onClick={startNewConversation} className="mt-5 w-full rounded-xl bg-marsRed px-4 py-3 text-left font-semibold disabled:opacity-40">+ New chat</button>
+        <nav className="mt-5 space-y-1 text-sm">
+          {[['Projects & research','/research'],['Knowledge & training','/academy'],['Career coach','/jobs'],['News & media','/news'],['TV / RNN','/tv'],['Automation desk','/automations']].map(([title,href])=><a key={href} href={href} className="block rounded-lg px-3 py-2 text-neutral-300 hover:bg-white/10">{title} ↗</a>)}
+        </nav>
+        <div className="mt-6 border-t border-white/10 pt-4"><label className="text-xs font-bold text-neutral-400" htmlFor="chat-search">Saved conversations</label>
+          <input id="chat-search" value={chatSearch} onChange={e=>setChatSearch(e.target.value)} className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 p-2 text-sm" placeholder="Search chats"/>
+          <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">{visibleChats.map(c=><div key={c.id} className={'flex items-center rounded-lg '+(conversationId===c.id?'bg-white/10':'hover:bg-white/5')}><button type="button" disabled={locked} onClick={()=>void openConversation(c.id)} className="min-w-0 flex-1 truncate px-2 py-2 text-left text-sm disabled:opacity-40">{c.title||'New chat'}</button><button type="button" disabled={!accountId} aria-label={(pinned.includes(c.id)?'Unpin ':'Pin ')+c.title} aria-pressed={pinned.includes(c.id)} onClick={()=>togglePin(c.id)} className="px-2 py-2 text-lg text-amber-200 disabled:opacity-40">{pinned.includes(c.id)?'★':'☆'}</button></div>)}
+          {!visibleChats.length&&<p className="py-2 text-xs text-neutral-500">{authenticated?'No matching conversations.':'Sign in to see your chats.'}</p>}</div>
+          <p className="mt-2 text-xs text-neutral-500">Chats are saved to your account. Pins are kept on this device.</p>
+        </div>
+        <div className="mt-5 border-t border-white/10 pt-4"><a href="/account" className="block rounded-lg px-3 py-2 text-sm hover:bg-white/10">{authenticated?'Account settings':'Sign in / Create account'}</a><a href="/membership" className="block rounded-lg px-3 py-2 text-sm font-semibold text-neonCyan hover:bg-white/10">Plans & billing →</a></div>
+      </aside>
+      <section id="assistant" className="min-w-0 space-y-4">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight">Red Planet Assistant</h1>
+            <p className="mt-1 text-sm text-neutral-400">{!sessionReady?'Checking access…':!authenticated?'Sign in to start a conversation':aiMode==='model'?'General questions, writing, research and ideas':'Math, workspace shortcuts and Academy references'}</p>
           </div>
-          <p className="text-sm text-neutral-400 mt-1">
-            Free offline learning mode | Signed-in access to approved Red Planet material
-          </p>
-          <p className="mt-2 text-xs text-neutral-500">
-            {!sessionReady ? 'Checking your account session…' : authenticated ? 'Your session is ready. No OpenAI, Anthropic or Gemini request will be made in this mode.' : 'Sign in to retrieve team training material.'}
-          </p>
-        </div>
-        <div className="flex flex-col items-start gap-2 sm:items-end">
-          <div className="flex flex-wrap items-center gap-2 bg-obsidian border border-white/10 p-2 rounded-xl text-xs">
-            <span className="px-2 text-marsRed font-bold">AI MODE</span>
-            <button type="button" onClick={() => setAiMode('reference')} className={`rounded-lg px-3 py-2 font-semibold ${aiMode === 'reference' ? 'bg-white/10 text-white' : 'text-neutral-400 hover:text-white'}`}>Reference</button>
-            <button type="button" disabled={!providers.some((provider) => provider.configured)} onClick={() => setAiMode('model')} className={`rounded-lg px-3 py-2 font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${aiMode === 'model' ? 'bg-neonCyan text-deepSpace' : 'text-neutral-400 hover:text-white'}`}>AI model</button>
+          <div className="flex items-center rounded-xl border border-white/10 bg-obsidian p-1 text-sm">
+            <button type="button" aria-pressed={aiMode==='reference'} disabled={busy||!!photo} onClick={()=>{setAiMode('reference');setMediaConsent(false);}} className={'rounded-lg px-3 py-2 disabled:opacity-40 '+(aiMode==='reference'?'bg-white/10':'')}>Quick answers</button>
+            <button type="button" aria-pressed={aiMode==='model'} disabled={!modelAvailable||busy} onClick={()=>setAiMode('model')} className={'rounded-lg px-3 py-2 disabled:opacity-40 '+(aiMode==='model'?'bg-neonCyan/15 text-neonCyan':'')}>Ask anything</button>
           </div>
-          <p className="text-[10px] text-neutral-500">
-            {aiMode === 'reference' ? 'Approved training excerpts · no model billing' : 'Live model answers · provider usage may incur charges'}
-            {providers.length > 0 ? ' · ' + providers.filter((provider) => provider.configured).map((provider) => provider.name).join(' + ') : ' · No provider key configured'}
-          </p>
+        </header>
+        {authenticated&&<p className="text-xs leading-relaxed text-neutral-400">
+          {aiMode==='model'?'Sending shares your question, recent conversation, text excerpts and relevant references with '+providerName+'. Leave out secrets and sensitive details.':modelAvailable?'For general questions, choose Ask anything. It shares recent chat context with '+providerName+'.':'General questions need a connected model. You can still calculate, find a workspace or study Academy material.'}
+        </p>}
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 p-3 text-xs text-neutral-400">
+          <span>{usage?(usage.tier==='basic'?'Recommended':usage.tier==='pro'?'Pro':'Free')+' · '+Math.max(0,usage.dayLimit-usage.dayUsed)+' / '+usage.dayLimit+' requests left today':'Usage not verified'}</span>
+          {modelAvailable&&<span>{providers.find(p=>p.id===activeProvider)?.name||'Model configured'}</span>}
+          <label className="sm:ml-auto">Answer style <select value={depth} disabled={loading||aiMode!=='model'} onChange={e=>setDepth(e.target.value as AnswerDepth)} className="rounded-lg border border-white/10 bg-obsidian p-2 text-white"><option value="concise">Concise</option><option value="balanced">Balanced</option><option value="detailed">Detailed</option></select></label>
+          <button type="button" disabled={messages.length<2||loading||historyBusy} onClick={exportConversation} className="rounded-lg border border-white/10 px-3 py-2 disabled:opacity-40">Export</button>
         </div>
-      </header>
-
-      {/* Hero Section */}
-      <section className="relative px-6 py-16 text-center overflow-hidden rounded-3xl glass-panel border border-white/15 bg-gradient-to-b from-deepSpace to-obsidian shadow-2xl">
-        <div className="absolute inset-0 gradient-violet opacity-10 blur-3xl pointer-events-none" />
-        <p className="text-eyebrow mb-3 relative z-10">Red Planet AI</p>
-        <h2 className="text-3xl sm:text-5xl font-black uppercase tracking-tight max-w-2xl mx-auto mb-4 relative z-10 font-sans text-white">
-          Your own intelligent layer, built into Red Planet
-        </h2>
-        <p className="text-neutral-400 max-w-xl mx-auto mb-8 relative z-10 text-xs sm:text-sm">
-          An AI workspace for learning, research and approved Red Planet workflows. Live actions require configured integrations and explicit permissions.
-        </p>
-        <div className="flex items-center justify-center gap-3 relative z-10">
-          <a href="#assistant" className="btn btn-primary text-xs uppercase font-bold">
-            <i className="ti ti-sparkles" /> Try the assistant
-          </a>
-          <a href="#automations" className="btn btn-secondary text-xs uppercase font-bold">See automations</a>
-          <a href="#ai-pricing" className="btn btn-secondary text-xs uppercase font-bold">AI plans</a>
-        </div>
-      </section>
-
-      {/* Feature Grid */}
-      <section id="features" className="space-y-6">
-        <h3 className="text-2xl font-black uppercase tracking-wider text-center font-sans text-white">What it does</h3>
-        <div className="grid sm:grid-cols-2 gap-5 stagger">
-          {FEATURES.map((f) => (
-            <a key={f.title} href={
-              f.title === 'Live news digest' ? '/news'
-                : f.title === 'Automation workflows' ? '/automations'
-                : f.title === 'Conversational assistant' ? '#assistant'
-                : '/control-center'
-            } className="card animate-fade-in-up glass-panel border border-white/10 p-6 rounded-3xl block transition hover:border-neonCyan/40 hover:bg-white/[0.035] focus:outline-none focus:ring-2 focus:ring-neonCyan">
-              <div className={`w-11 h-11 rounded-xl ${f.gradient} flex items-center justify-center mb-4 shadow-lg`}>
-                <i className={`ti ${f.icon} text-lg text-white`} />
-              </div>
-              <h4 className="text-base font-bold text-white uppercase mb-1 font-sans">{f.title}</h4>
-              <p className="text-xs text-neutral-400 leading-relaxed">{f.description}</p>
-              <span className="mt-4 inline-flex text-[10px] uppercase tracking-wider text-neonCyan">Open workspace ↗</span>
-            </a>
-          ))}
-        </div>
-      </section>
-
-      {/* How It Works */}
-      <section className="space-y-6">
-        <h3 className="text-2xl font-black uppercase tracking-wider text-center font-sans text-white">How it works</h3>
-        <div className="grid sm:grid-cols-4 gap-5">
-          {STEPS.map((s) => (
-            <div key={s.step} className="glass-panel p-6 rounded-3xl border border-white/10 space-y-2">
-              <span className="text-mono-data text-marsRed-bright text-xs font-bold">{s.step}</span>
-              <h4 className="text-sm font-bold text-white uppercase font-sans">{s.title}</h4>
-              <p className="text-xs text-neutral-400 leading-relaxed">{s.description}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* AI membership preview — checkout deliberately disabled until providers and metering are configured. */}
-      <section id="ai-pricing" className="space-y-6">
-        <div className="text-center">
-          <p className="text-xs uppercase tracking-[0.2em] text-neonCyan">AI access plans</p>
-          <h3 className="mt-2 text-2xl font-black uppercase tracking-wider font-sans text-white">Start free. Upgrade when ready.</h3>
-          <p className="mx-auto mt-2 max-w-2xl text-xs leading-5 text-neutral-400">The prices below are proposed launch prices from the RED PLANET commercial specification. They are not final approved prices, and checkout is not active.</p>
-        </div>
-        <div className="grid gap-4 md:grid-cols-3">
-          <article className="rounded-2xl border border-white/10 bg-white/[0.03] p-6">
-            <p className="text-xs uppercase tracking-wider text-neutral-400">Free</p>
-            <p className="mt-3 text-3xl font-black text-white">$0</p>
-            <p className="mt-1 text-[11px] text-neutral-500">No charge</p>
-            <ul className="mt-5 space-y-2 text-xs leading-5 text-neutral-300">
-              <li>• Approved Red Planet reference material</li>
-              <li>• Basic AI workspace and saved conversations</li>
-              <li>• No paid model usage included</li>
-            </ul>
-          </article>
-          <article className="rounded-2xl border border-neonCyan/30 bg-neonCyan/[0.04] p-6">
-            <p className="text-xs uppercase tracking-wider text-neonCyan">Pro monthly · proposed</p>
-            <p className="mt-3 text-3xl font-black text-white">$9.99</p>
-            <p className="mt-1 text-[11px] text-neutral-500">USD · monthly</p>
-            <ul className="mt-5 space-y-2 text-xs leading-5 text-neutral-300">
-              <li>• Higher model usage allowance</li>
-              <li>• More saved chats, projects and knowledge capacity</li>
-              <li>• Expanded document and media allowances as they are released</li>
-            </ul>
-          </article>
-          <article className="rounded-2xl border border-white/10 bg-white/[0.03] p-6">
-            <p className="text-xs uppercase tracking-wider text-neutral-400">Pro annual · proposed</p>
-            <p className="mt-3 text-3xl font-black text-white">$99.00</p>
-            <p className="mt-1 text-[11px] text-neutral-500">USD · yearly · about $8.25/month</p>
-            <ul className="mt-5 space-y-2 text-xs leading-5 text-neutral-300">
-              <li>• Same proposed Pro allowances</li>
-              <li>• Lower effective monthly price</li>
-              <li>• Cancel and renewal terms to be confirmed before launch</li>
-            </ul>
-          </article>
-        </div>
-        <p className="rounded-xl border border-amber-400/20 bg-amber-400/[0.04] p-4 text-[11px] leading-5 text-neutral-300">
-          Setup status: model-provider keys, usage metering and payment checkout are not configured. Reference mode is available without model charges. Current private attachments support TXT, Markdown, CSV and JSON; broader PDF, image, audio and video processing is planned, not enabled. No subscription or charge can be started from this preview.
-        </p>
-      </section>
-
-      {/* Live Assistant Terminal */}
-      <section id="assistant" className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-2xl font-black uppercase tracking-wider font-sans text-white">Ask the assistant</h3>
-          <button type="button" disabled={!authenticated || loading} onClick={() => void startNewConversation()} className="rounded-xl border border-white/15 px-3 py-2 text-[10px] font-bold uppercase text-neutral-300 hover:border-neonCyan disabled:opacity-40">New chat</button>
-        </div>
-        <div className="glass-panel-strong rounded-3xl border border-white/15 overflow-hidden flex flex-col shadow-2xl h-[600px]">
+        {notice&&<p role="status" className="text-xs text-neonCyan">{notice}</p>}
+        <div className="rounded-3xl border border-white/10 overflow-hidden flex flex-col bg-[#10121b] h-[min(790px,75dvh)] min-h-[550px]">
           
           {/* Chat Feed */}
-          <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
-            {messages.map((m) => (
+          <div ref={feedRef} role="log" aria-live="polite" aria-label="Conversation" className="min-h-32 flex-1 overflow-y-auto px-4 py-5 sm:px-8 space-y-6">
+            {messages.length===1&&<div className="mx-auto flex min-h-full max-w-xl flex-col items-center justify-center gap-4 text-center">
+              <svg width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true">
+                <defs><radialGradient id="planet" cx="30%" cy="25%" r="78%"><stop stopColor="#ff8657"/><stop offset=".6" stopColor="#de3118"/><stop offset="1" stopColor="#671632"/></radialGradient></defs>
+                <circle cx="28" cy="28" r="18" fill="url(#planet)"/>
+                <path d="M10 29C-2 39 7 45 30 34S55 12 43 16" stroke="#ffaf91" strokeWidth="2" strokeLinecap="round"/>
+              </svg>
+              <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight">{INITIAL_MESSAGES[0]?.content}</h2>
+              {sessionReady&&!authenticated?<a href="/account" className="rounded-xl bg-marsRed px-5 py-3 text-sm font-semibold">Sign in to start</a>
+              :<div className="flex flex-wrap justify-center gap-2">{prompts.map(s=><button key={s.label} disabled={!authenticated||busy} onClick={()=>prefill(s.prompt)} className="rounded-full border border-white/15 px-3 py-2 text-xs hover:border-marsRed disabled:opacity-40">{s.label}</button>)}</div>}
+            </div>}
+            {messages.filter(m=>m.id!=='m1').map((m) => (
               <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 <div
-                  className={`max-w-[85%] rounded-2xl px-5 py-4 text-sm leading-relaxed ${
+                  data-message-role={m.role} className={`max-w-[92%] sm:max-w-[85%] rounded-2xl px-4 py-3 text-sm sm:text-base leading-relaxed ${
                     m.role === 'user'
-                      ? 'bg-marsRed text-white shadow-mars'
-                      : 'bg-obsidian border border-white/10 text-neutral-200 shadow-glass'
+                      ? 'bg-marsRed/15 border border-marsRed/30 text-white'
+                      : 'bg-[#171b26] border border-white/10 text-neutral-200'
                   }`}
                 >
                   {m.role === 'assistant' && (
                     <div className="text-[10px] text-neonCyan mb-1 uppercase tracking-widest font-bold">
-                      [RED PLANET INTELLIGENCE NODE]
+                      Red Planet Assistant
                     </div>
                   )}
-                  {m.content}
+                  {m.role==='user'&&m.photoShared&&<p className="mb-2 text-xs text-neutral-300">Image question · image excluded from history</p>}
+                  <div className="whitespace-pre-wrap break-words">{m.content}</div>
+                  {m.role==='user'&&<button type="button" disabled={locked} onClick={()=>prefill(m.content)} className="mt-2 text-xs text-neutral-300 hover:underline">Edit as a new question</button>}
+                  {m.role==='assistant'&&savedDestination(m.destination)&&<a href={savedDestination(m.destination)?.path} className="mt-3 block w-fit rounded-lg bg-neonCyan/10 px-3 py-2 text-sm text-neonCyan">Open {savedDestination(m.destination)?.label} ↗</a>}
+                  {m.role==='assistant'&&m.id!=='m1'&&<button type="button" onClick={()=>void copyAnswer(m.content)} className="mt-3 rounded-md border border-white/10 px-2 py-1 text-[10px] text-neutral-300 hover:text-white">Copy answer</button>}
+                  {m.role==='assistant'&&aiMode==='model'&&m===messages.at(-1)&&<button type="button" disabled={locked} onClick={()=>prefill('Explain that with a practical example.')} className="ml-3 text-xs text-neutral-300 hover:underline">Give an example</button>}
+                  {(m.mode==='math'||m.provider==='deterministic_math')&&<p className="mt-2 text-xs text-emerald-300">Calculated directly</p>}
                   {m.sources && m.sources.length > 0 && (
                     <div className="mt-4 border-t border-white/10 pt-3">
                       <p className="mb-2 text-[10px] uppercase tracking-wider text-neonCyan">Retrieved training references</p>
@@ -504,8 +419,12 @@ export default function RedPlanetAIPage() {
                       </ul>
                     </div>
                   )}
-                  {m.mode === 'offline_reference' && (
-                    <p className="mt-3 text-[10px] uppercase tracking-wider text-emerald-300">Offline reference · no model credits used</p>
+                  {(m.mode==='offline_reference'||m.provider==='reference')&&!m.sources?.length&&modelAvailable&&aiMode==='reference'&&m===messages.at(-1)&&<button type="button" disabled={locked||!!input.trim()} onClick={()=>{
+                    const last=messages.findLast(question=>question.role==='user');
+                    if(last){setAiMode('model');prefill(last.content);}
+                  }} className="ml-3 text-xs text-neonCyan underline">Review this question in Ask anything</button>}
+                  {(m.mode === 'offline_reference'||m.provider==='reference') && Boolean(m.sources?.length) && (
+                    <p className="mt-3 text-[10px] uppercase tracking-wider text-emerald-300">Academy reference</p>
                   )}
                 </div>
               </div>
@@ -514,7 +433,7 @@ export default function RedPlanetAIPage() {
             {loading && (
               <div className="flex justify-start">
                 <div className="bg-obsidian border border-white/10 rounded-2xl px-5 py-4 text-sm text-neutral-400 flex items-center gap-2">
-                  <span className="text-neonCyan">Processing Neural Matrix</span>
+                  <span className="text-neonCyan">Preparing your answer…</span>
                   <span className="inline-flex gap-1">
                     <span className="animate-pulse text-marsRed">●</span>
                     <span className="animate-pulse [animation-delay:150ms] text-marsRed">●</span>
@@ -524,122 +443,85 @@ export default function RedPlanetAIPage() {
               </div>
             )}
 
-            {error && (
-              <div className="text-xs text-red-400 bg-red-950/40 border border-red-900/50 rounded-xl px-4 py-3">
-                {error}
-              </div>
-            )}
-
-            <div ref={bottomRef} />
           </div>
-
-          {/* Private text file attachments */}
-          <div className="border-t border-white/10 px-4 pt-3 bg-obsidian/90">
+          <div className="max-h-[45%] overflow-y-auto border-t border-white/10 px-4 py-3 bg-obsidian/90">
+            {error&&<p role="alert" className="mb-2 text-xs text-red-300">{error}</p>}
             <div className="flex flex-wrap items-center gap-2">
-              <label className="cursor-pointer rounded-lg border border-white/15 px-3 py-2 text-[10px] font-bold uppercase text-neutral-300 hover:border-neonCyan">
-                {attachmentBusy ? 'Saving file…' : 'Attach TXT / MD / CSV / JSON'}
-                <input type="file" accept=".txt,.md,.markdown,.csv,.json,text/plain,text/markdown,text/csv,application/json" disabled={!authenticated || attachmentBusy} className="hidden" onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) void uploadAttachment(file);
-                  event.currentTarget.value = '';
-                }} />
-              </label>
-              {attachments.map((item) => (
-                <span key={item.id} className="rounded-lg bg-white/5 px-2 py-1 text-[10px] text-neutral-300">{item.name}</span>
-              ))}
-              {attachmentMessage && <span role="status" className="text-[10px] text-neonCyan">{attachmentMessage}</span>}
+              <input ref={filePicker} type="file" accept=".txt,.md,.markdown,.csv,.json,.mp3,.wav,.m4a,.mp4,.webm" className="hidden" onChange={event=>{
+                const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void uploadAttachment(file);
+              }}/>
+              <input ref={photoPicker} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={event=>{
+                const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void attachPhoto(file);
+              }}/>
+              {!voiceDraft&&!photo&&<>
+                <button type="button" disabled={!authenticated||locked||attachments.length>=3} onClick={()=>filePicker.current?.click()} className="rounded-lg border border-white/15 px-3 py-2 text-xs hover:bg-white/5 disabled:opacity-40">
+                  {attachmentBusy?'Preparing…':'+ Attach file'}
+                </button>
+                {pro?<button type="button" disabled={locked||!!attachments.length} onClick={()=>{
+                  if(!imageAvailable){setError('Image analysis is currently unavailable. A compatible model must be connected.');return;}
+                  photoPicker.current?.click();
+                }} className="rounded-lg border border-white/15 px-3 py-2 text-xs hover:bg-white/5 disabled:opacity-40">+ Image</button>
+                :<a href="/membership" className="rounded-lg border border-white/15 px-3 py-2 text-xs hover:bg-white/5">Image <span className="ml-1 text-neonCyan">Pro</span></a>}
+              </>}
+              {!photo&&<VoiceRecorder disabled={!authenticated||busy||hasMedia||attachments.length>=3} pro={pro} onAttach={uploadAttachment} onDraftChange={setVoiceDraft}/>}
+              {attachments.map(item=><button type="button" key={item.id} disabled={busy} aria-label={'Remove '+item.name+' from next question'}
+                onClick={()=>{setAttachments(a=>a.filter(v=>v.id!==item.id));setMediaConsent(false);setAttachmentMessage('');}} className="max-w-[220px] truncate rounded-lg bg-white/5 px-2 py-1 text-xs text-neutral-300">{item.name} ×</button>)}
+              {attachmentMessage&&<span role="status" className="text-xs text-neonCyan">{attachmentMessage}</span>}
+              {photo&&<>
+                <Image unoptimized src={photo} alt="Image to share with this question" width={64} height={64} className="h-16 w-16 rounded-lg bg-white object-contain"/>
+                <span className="text-xs text-neutral-300">Local preview · image excluded from chat history</span>
+                <button type="button" className="rounded-lg border border-white/15 px-3 py-2 text-xs" disabled={busy} onClick={()=>{setPhoto(null);setMediaConsent(false);setError(null);}}>Remove image</button>
+              </>}
             </div>
+            {(photo||hasMedia)&&<div className="mt-3 text-xs text-neutral-300">
+              {aiMode==='reference'?(photo?<button type="button" disabled={busy} onClick={()=>setAiMode('model')} className="text-neonCyan underline">Choose Ask anything to share with {providerName}</button>
+                :mediaAvailable?<button type="button" disabled={busy} onClick={()=>setAiMode('model')} className="text-neonCyan underline">Choose Ask anything to analyze this clip with {providerName}</button>:'Quick answers only saves the file. Audio and video analysis are unavailable.')
+              :(photo?imageAvailable&&pro:mediaAvailable)?<label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" disabled={busy} checked={mediaConsent} onChange={e=>setMediaConsent(e.target.checked)}/> Share this {photo?'image':'clip'} with {providerName} for this question. Personal details in media cannot be automatically removed.</label>
+              :'Analysis is unavailable for this media. Remove it before sending.'}
+            </div>}
           </div>
           {/* Input Terminal */}
           <div className="border-t border-white/10 p-4 bg-obsidian/90 backdrop-blur flex gap-3 items-end">
             <textarea
+              ref={inputRef}
+              aria-label="Your question"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              disabled={!sessionReady || !authenticated || loading}
-              placeholder="Ask about Red Planet, team responsibilities, operating procedures or media guidelines..."
+              onPaste={e=>{
+                const pasted=Array.from(e.clipboardData.files).find(item=>item.type.startsWith('image/'));
+                if(pasted){e.preventDefault();void attachPhoto(pasted);}
+              }}
+              maxLength={8000}
+              disabled={!sessionReady || !authenticated || loading || historyBusy}
+              placeholder={photo?'What would you like to know about this image?':aiMode==='model'?'Ask a question, draft a plan or analyze a document…':'Enter a calculation or ask about Red Planet…'}
               rows={2}
-              className="flex-1 resize-none bg-deepSpace border border-white/10 rounded-2xl px-4 py-3 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-neonCyan/50"
+              className="min-w-0 flex-1 resize-none bg-deepSpace border border-white/10 rounded-2xl px-4 py-3 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-neonCyan/50"
             />
             <button
               type="button"
               onClick={sendMessage}
-              disabled={loading || !input.trim() || !sessionReady || !authenticated}
-              className="bg-neonCyan hover:bg-neonCyan/80 disabled:opacity-40 disabled:cursor-not-allowed text-deepSpace font-bold px-6 py-4 rounded-2xl text-xs uppercase tracking-wider transition-all shadow-cyan"
+              disabled={noSend}
+              className="bg-neonCyan hover:bg-neonCyan/80 disabled:opacity-40 disabled:cursor-not-allowed text-deepSpace font-bold px-4 sm:px-6 py-4 rounded-2xl text-xs uppercase tracking-wider transition-all shadow-cyan"
             >
-              Transmit
+              Send
             </button>
           </div>
         </div>
-        {!sessionReady ? (
-          <p className="text-xs text-neutral-400 text-center">Checking secure account session…</p>
-        ) : !authenticated ? (
-          <p className="text-xs text-amber-300 text-center">
-            Sign in to use the Red Planet knowledge assistant. <a href="/account" className="underline text-neonCyan">Open account sign-in</a>
-          </p>
-        ) : (
-          <p className="text-[11px] text-neutral-500 text-center">
-            {aiMode === 'reference' ? 'This mode retrieves approved team references from Supabase; it does not generate new model answers.' : 'This mode sends your prompt and recent conversation to the configured server-side AI provider. Do not include passwords or private keys.'}
-          </p>
-        )}
-      </section>
-
-      {/* Database-backed automations */}
-      <section id="automations" className="space-y-6 pb-12">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h3 className="text-2xl font-black uppercase tracking-wider font-sans text-white">Automation workflows</h3>
-            <p className="mt-2 text-xs text-neutral-400">Live workflow records from Supabase. A workflow is not called active until n8n is connected and its status is enabled.</p>
-          </div>
-          <a href="/automations" className="btn btn-secondary rounded-xl px-4 py-2 text-[10px] uppercase font-bold">Manage workflows ↗</a>
+        {!authenticated&&sessionReady&&<p className="text-xs text-neutral-300 text-center">
+          <a href="/account" className="underline text-neonCyan">Open account sign-in</a> to save your conversations.
+        </p>}
+        <div className="rounded-xl border border-white/10 p-4">
+          <button type="button" className="text-sm font-semibold" aria-expanded={libraryOpen} onClick={()=>setLibraryOpen(v=>!v)}>Voice, files & research {libraryOpen?'−':'+'}</button>
+          {libraryOpen&&<div className="mt-3 space-y-2 text-sm text-neutral-400">
+            <p>Record up to two minutes, or ten on Pro. Attach up to three private files including one audio or video clip. Text files can be up to 10 MiB, audio 2 MiB (10 on Pro) and video 6 MiB. Removing a file from your question leaves it in private storage.</p>
+            <p>On Pro, attach or paste one JPEG, PNG or WebP image up to 12 MiB. Your browser makes a smaller copy before sharing. The image stays out of your saved chat, but the question and reply are saved.</p>
+            <p>Analyzing media requires a compatible model and your permission. Video analysis covers up to the first 30 seconds. Calls and live web search are unavailable.</p>
+            <p><a href="/research" className="text-neonCyan underline">Open research projects</a> · <a href="/membership" className="text-neonCyan underline">Compare plans</a></p>
+          </div>}
         </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-obsidian p-4">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-white">n8n integration</p>
-            <p className="mt-1 text-[11px] text-neutral-400">{n8nConfigured ? 'Webhook credentials are configured. Individual workflows still need activation and connection tests.' : 'Not connected. Workflows are saved but cannot execute until the secure n8n webhook is configured.'}</p>
-          </div>
-          <span className={`rounded-full border px-3 py-1 text-[10px] font-bold uppercase ${n8nConfigured ? 'border-emerald-400/30 text-emerald-300' : 'border-amber-400/30 text-amber-300'}`}>
-            {n8nConfigured ? 'Configured' : 'Needs setup'}
-          </span>
-        </div>
-
-        {automationError && <p role="alert" className="rounded-xl border border-red-500/20 bg-red-500/5 p-3 text-xs text-red-300">{automationError}</p>}
-
-        {automationLoading ? (
-          <p className="text-xs text-neutral-400">Loading workflows from Supabase…</p>
-        ) : !authenticated ? (
-          <p className="text-xs text-amber-300">Sign in to view the workflow catalogue. <a className="underline" href="/account">Sign in</a></p>
-        ) : automations.length === 0 ? (
-          <p className="text-xs text-neutral-400">No workflow definitions were returned from Supabase.</p>
-        ) : (
-          <div className="glass-panel divide-y divide-white/10 rounded-3xl border border-white/15 overflow-hidden">
-            {automations.map((workflow) => (
-              <div key={workflow.id} className="flex flex-col gap-3 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-bold text-white uppercase font-sans">{workflow.name}</p>
-                    <span className={`rounded-full border px-2.5 py-1 text-[9px] font-bold uppercase ${workflow.status === 'enabled' ? 'border-emerald-400/30 text-emerald-300' : 'border-amber-400/30 text-amber-300'}`}>{statusLabel(workflow)}</span>
-                  </div>
-                  <p className="text-xs text-neutral-400">{workflow.description}</p>
-                  <p className="text-[10px] uppercase tracking-wider text-neutral-500">{workflow.category} · {workflow.integration_key} · {workflow.trigger_type} · {workflow.requires_approval ? 'Approval required' : 'No approval gate'}</p>
-                </div>
-                {canManageAutomations && (
-                  <div className="flex flex-shrink-0 flex-wrap gap-2">
-                    {workflow.status === 'enabled' ? (
-                      <button type="button" disabled={automationActionId !== null} onClick={() => void updateAutomation(workflow, 'paused')} className="rounded-xl border border-white/15 px-3 py-2 text-[10px] font-bold uppercase disabled:opacity-40">Pause</button>
-                    ) : (
-                      <button type="button" disabled={automationActionId !== null || !n8nConfigured} onClick={() => void updateAutomation(workflow, 'enabled')} className="rounded-xl border border-neonCyan/30 px-3 py-2 text-[10px] font-bold uppercase text-neonCyan disabled:opacity-40">Enable</button>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-        <p className="text-[11px] leading-5 text-neutral-500">All external publishing and messaging workflows remain approval-gated. Trading monitoring is read-only: it cannot place, close or modify trades. Health checks can retry transient tasks but cannot deploy code or change production settings on their own.</p>
       </section>
-
-    </main>
-  );
+    </div>
+  </main>;
 }
+

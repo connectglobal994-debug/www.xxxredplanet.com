@@ -17,12 +17,12 @@ export const metadata: Metadata = {
   title: 'Red Planet — Music, Media & Technology',
   description: 'Red Planet brings together original music, artists, media, creative technology, collaboration and community in one connected platform.',
   keywords: ['Red Planet', 'music', 'media', 'independent artists', 'artist collaboration', 'creative technology', 'Red Planet TV', 'AI Academy'],
-  authors: [{ name: 'Red Planet', url: 'https://www.redplanet.com' }],
+  authors: [{ name: 'Red Planet', url: 'https://www.xxxredplanet.com' }],
   icons: { icon: '/red-planet-mark.svg', shortcut: '/red-planet-mark.svg', apple: '/red-planet-mark.svg' },
   openGraph: {
     title: 'Red Planet — Music, Media & Technology',
     description: 'Original music, artists, media, creative technology and collaboration.',
-    url: 'https://www.redplanet.com',
+    url: 'https://www.xxxredplanet.com',
     siteName: 'Red Planet',
     type: 'website',
   },
@@ -40,7 +40,7 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
       </head>
-      <body className="bg-obsidian text-white min-h-screen flex flex-col selection:bg-marsRed selection:text-white antialiased font-sans overflow-x-hidden">
+      <body className="bg-obsidian text-white min-h-screen flex flex-col xl:pl-72 selection:bg-marsRed selection:text-white antialiased font-sans overflow-x-hidden">
         <PlayerProvider>
           {/* Persistent Cinematic Navbar with Advanced Syndicate Channels & User Profile Gear */}
           <Navbar />

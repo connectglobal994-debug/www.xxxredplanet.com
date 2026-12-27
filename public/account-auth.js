@@ -100,10 +100,10 @@ async function start() {
             isAdministrator: identity.isAdministrator === true,
           };
         }
-      } catch (error) {
+      } catch {
         // A stale browser token must not prevent restoration from the
         // independent HttpOnly refresh cookie.
-        console.warn("Red Planet browser session sync failed; trying server session:", error);
+        console.warn("Red Planet browser session sync failed; trying server session.");
       }
     }
 
@@ -111,7 +111,7 @@ async function start() {
       return await restoreServerSession();
     } catch (serverError) {
       if (browserSessionError) {
-        console.warn("Red Planet browser session could not be read:", browserSessionError);
+        console.warn("Red Planet browser session could not be read.");
       }
       throw serverError;
     }
@@ -134,7 +134,10 @@ async function start() {
     const { data, error } = await client.auth.signUp({
       email,
       password,
-      options: { data: { full_name: fullName } },
+      options: {
+        data: { full_name: fullName },
+        emailRedirectTo: new URL('/account', window.location.origin).href,
+      },
     });
     if (error) throw error;
     if (!data.session) {
@@ -154,9 +157,26 @@ async function start() {
     };
   }
 
-  async function signOut() {
-    const { error } = await client.auth.signOut();
+  async function resendConfirmation(email) {
+    const normalized = String(email || "").trim().toLowerCase();
+    if (normalized.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+      throw new Error("Enter a valid email address first.");
+    }
+    // Supabase enforces its own email/IP limits. Never auto-loop or try
+    // to bypass those limits, and never request a password for resending.
+    const { error } = await client.auth.resend({
+      type: "signup",
+      email: normalized,
+      options: { emailRedirectTo: new URL('/account', window.location.origin).href },
+    });
     if (error) throw error;
+    return { ok: true };
+  }
+
+  async function signOut() {
+    let browserError = null;
+    try { const { error } = await client.auth.signOut(); browserError = error; }
+    catch (error) { browserError = error; }
     const response = await fetch("/api/account/session", {
       method: "DELETE",
       credentials: "same-origin",
@@ -164,6 +184,7 @@ async function start() {
     if (!response.ok) {
       throw new Error("The browser session ended, but the website session could not be cleared.");
     }
+    if (browserError) throw new Error("Website session cleared, but browser sign-out needs another attempt.");
     return { ok: true };
   }
 
@@ -172,8 +193,8 @@ async function start() {
   client.auth.onAuthStateChange((event, session) => {
     if (session && ["SIGNED_IN", "TOKEN_REFRESHED", "USER_UPDATED"].includes(event)) {
       queueMicrotask(() => {
-        void syncServerSession(session).catch((error) => {
-          console.error("Red Planet server session refresh failed:", error);
+        void syncServerSession(session).catch(() => {
+          console.error("Red Planet server session refresh failed.");
         });
       });
     }
@@ -182,7 +203,7 @@ async function start() {
     // Only the explicit signOut() action above is allowed to delete server cookies.
   });
 
-  window.rpAccountAuth = { getSession, signIn, signUp, signOut, getIdentity };
+  window.rpAccountAuth = { getSession, signIn, signUp, resendConfirmation, signOut, getIdentity };
   window.dispatchEvent(new Event(readyEvent));
 }
 
