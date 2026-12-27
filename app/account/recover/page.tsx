@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 type Recovery =
   | { mode: 'email'; request: (address: string) => Promise<'invalid' | 'limited' | 'unavailable' | 'sent'> }
+  | { mode: 'confirm'; confirm: () => Promise<Recovery> }
   | { mode: 'password'; update: (password: string) => Promise<boolean>; close: () => void }
   | { mode: 'invalid' | 'unavailable' | 'failed' | 'done' | 'sent' };
 type RecoveryWindow = Window & {
@@ -12,6 +13,11 @@ type RecoveryWindow = Window & {
 
 async function begin(): Promise<Recovery> {
   const { search, hash } = window.location;
+  // Keep recovery state on the canonical production origin. Never forward to a supplied URL.
+  if (window.location.hostname === 'xxxredplanet.com') {
+    window.location.replace('https://www.xxxredplanet.com/account/recover' + search + hash);
+    return { mode: 'unavailable' };
+  }
   if (search || hash) window.history.replaceState(window.history.state, '', '/account/recover');
   const browser = window as RecoveryWindow;
   if (!browser.rpStartRecovery) {
@@ -91,7 +97,7 @@ export default function RecoverAccountPage() {
       <section className="mx-auto max-w-lg space-y-5 rounded-2xl border border-white/15 border-t-marsRed/70 bg-[#111116] p-6 shadow-2xl sm:p-9">
         <p className="text-xs uppercase tracking-[0.25em] text-neonCyan">Red Planet Account</p>
         <h1 className="text-3xl font-semibold tracking-tight">
-          {flow?.mode === 'password' ? 'Choose a new password' : flow?.mode === 'done' ? 'Password changed' : flow?.mode === 'sent' ? 'Check your email' : 'Reset your password'}
+          {flow?.mode === 'confirm' ? 'Confirm password recovery' : flow?.mode === 'password' ? 'Choose a new password' : flow?.mode === 'done' ? 'Password changed' : flow?.mode === 'sent' ? 'Check your email' : 'Reset your password'}
         </h1>
         {!flow && <p role="status">Checking recovery options…</p>}
         {flow?.mode === 'email' && (
@@ -103,6 +109,14 @@ export default function RecoverAccountPage() {
             <button type="submit" disabled={busy} className={submitButton}>{busy ? 'Requesting…' : 'Email me a reset link'}</button>
           </form>
         )}
+        {flow?.mode === 'confirm' && <div className="space-y-4">
+          <p className="text-sm leading-6 text-neutral-300">Your recovery link has opened safely. Continue only if you requested this password reset.</p>
+          <button type="button" disabled={busy} className={submitButton} onClick={async () => {
+            if (busy) return;
+            setBusy(true);
+            try { setFlow(await flow.confirm()); } catch { setFlow({mode:'invalid'}); } finally { setBusy(false); }
+          }}>{busy?'Verifying…':'Verify recovery link'}</button>
+        </div>}
         {flow?.mode === 'password' && (
           <form onSubmit={submit} method="post" className="space-y-4">
             <p className="text-sm leading-6 text-neutral-300">Use a unique password of at least eight characters. Complete this step within ten minutes.</p>
@@ -115,9 +129,9 @@ export default function RecoverAccountPage() {
             <button type="submit" disabled={busy} className={submitButton}>{busy ? 'Saving…' : 'Save new password'}</button>
           </form>
         )}
-        {flow?.mode === 'sent' && <p role="status">If the address has an account, look for a reset link in your inbox or spam folder. Open it in this browser and profile. Keep the link private.</p>}
+        {flow?.mode === 'sent' && <p role="status">If the address has an account, look for a reset link in your inbox or spam folder. Open only the newest link. If asked, verify the recovery link before choosing your new password. Keep it private.</p>}
         {flow?.mode === 'done' && <p role="status">Sign in with your new password. Your permissions stay the same.</p>}
-        {flow?.mode === 'invalid' && <p role="alert">This link is invalid, expired or from another browser. Request a new link and open it in the browser you used to request it.</p>}
+        {flow?.mode === 'invalid' && <p role="alert">This recovery link is invalid, expired, already used, or missing its browser verification. Request a fresh link. Do not reuse the old email.</p>}
         {flow?.mode === 'failed' && <p role="alert">We could not confirm the password change. Try signing in or request a new link and choose a different password.</p>}
         {flow?.mode === 'unavailable' && <p role="alert">Password recovery is unavailable. Check your connection and try again later.</p>}
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}

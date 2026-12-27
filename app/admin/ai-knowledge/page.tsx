@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import {FormEvent,useCallback,useEffect,useState} from 'react';
+import {FormEvent,Suspense,useCallback,useEffect,useState} from 'react';
+import {useSearchParams} from 'next/navigation';
 import {COURSES} from '@/lib/academyCurriculum';
 import {ACADEMY_LIMIT,KNOWLEDGE_LIMIT,BATCH_TAG,splitKnowledge} from '@/lib/knowledgeIngestion';
 
@@ -11,7 +12,11 @@ const secondary='rounded-xl border border-white/15 px-4 py-2.5 text-sm text-neut
 const card='rounded-2xl border border-white/10 bg-white/[0.035] p-5 sm:p-7';
 const batchOf=(item:Item)=>item.tags?.find(v=>BATCH_TAG.test(v));
 export default function AIKnowledgeAdminPage(){
-  const [target,setTarget]=useState<'knowledge'|'academy'>('knowledge');
+  return <Suspense fallback={<main className="mx-auto max-w-7xl px-5 py-10 text-white">Loading training center…</main>}><AIKnowledgeAdminContent/></Suspense>;
+}
+function AIKnowledgeAdminContent(){
+  const params=useSearchParams();
+  const [target,setTarget]=useState<'knowledge'|'academy'>(()=>params.get('library')==='academy'?'academy':'knowledge');
   const [items,setItems]=useState<Item[]>([]),[detail,setDetail]=useState<Item[]>([]);
   const [title,setTitle]=useState(''),[category,setCategory]=useState('General'),[body,setBody]=useState(''),[tags,setTags]=useState(''),[sourceName,setSourceName]=useState(''),[sourceUrl,setSourceUrl]=useState(''),[rightsBasis,setRightsBasis]=useState('');
   const [course,setCourse]=useState<string>(COURSES[0].code),[rightsConfirmed,setRightsConfirmed]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState('Checking administrator access…');
