@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
     const response = privateJson({
       ok: true,
       confirmationRequired: !data.access_token,
-      message: data.access_token ? 'Your account is ready.' : 'Check your email to confirm your account before signing in.',
+      message: data.access_token ? 'Your account is ready.' : 'If this is a new account, check your email (including spam) for a confirmation link. Already registered? Sign in with your existing password. No new confirmation is needed for a verified account.',
     });
     if (data.access_token && data.refresh_token) {
       const options = { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path: '/' };
