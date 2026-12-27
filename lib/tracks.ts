@@ -30,7 +30,7 @@ export const TRACKS: Track[] = [
   {
     id: 'everything',
     title: 'EVERYTHING',
-    duration: '3:45',
+    duration: '3:15',
     description: 'Brazilian funk-influenced, hypnotic hook, built to lock the body before the mind catches up.',
     audioUrl: '/audio/everything-Everything Feat. Ariana Grande.mp3',
     mediaType: 'audio',

@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { TRACKS, type Track } from '@/lib/tracks';
 import { getUploadedTracks } from '@/lib/trackStorage';
+import { databaseTargetAllowed } from '@/lib/deploymentDatabase.mjs';
+import { isPublicSupabaseKey } from '@/lib/publicSupabaseKey';
+import { PUBLIC_MUSIC, musicDeliveryUrl, storagePath } from '@/lib/musicStorage';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const DELIVERY_BUCKET = 'rp-music-public';
 const MAX_LIMIT = 200;
-const CORS_ALLOWED_ORIGINS = new Set(['https://redplanet.com', 'https://www.redplanet.com']);
+const CORS_ALLOWED_ORIGINS = new Set(['https://xxxredplanet.com', 'https://www.xxxredplanet.com']);
 
 type CatalogueRow = {
   track_id: string; release_id: string; track_title: string; track_number: number;
@@ -48,29 +50,22 @@ export async function OPTIONS(request: NextRequest) {
   return result;
 }
 
-function safeStoragePath(value: string): string | null {
-  if (!value || value.length > 1024 || value.startsWith('/')) return null;
-  const parts = value.split('/');
-  if (parts.some((part) => !part || part === '.' || part === '..')) return null;
-  return parts.map(encodeURIComponent).join('/');
-}
-
 function apiHeaders(key: string): HeadersInit {
   return { apikey: key, ...(key.startsWith('sb_') ? {} : { Authorization: 'Bearer ' + key }) };
 }
 
 async function signPublishedObject(baseUrl: string, key: string, objectPath: string): Promise<string | null> {
-  const safePath = safeStoragePath(objectPath);
+  const safePath = storagePath(objectPath);
   if (!safePath) return null;
-  const result = await fetch(baseUrl + '/storage/v1/object/sign/' + DELIVERY_BUCKET + '/' + safePath, {
+  const result = await fetch(baseUrl + '/storage/v1/object/sign/' + PUBLIC_MUSIC + '/' + safePath, {
     method: 'POST', headers: { ...apiHeaders(key), 'Content-Type': 'application/json' },
     body: JSON.stringify({ expiresIn: 3600 }), cache: 'no-store', signal: AbortSignal.timeout(10000),
-  });
-  if (!result.ok) return null;
+  }).catch(() => null);
+  if (!result?.ok) return null;
   const body = await result.json().catch(() => ({})) as { signedURL?: unknown; signedUrl?: unknown };
   const signed = typeof body.signedURL === 'string' ? body.signedURL : typeof body.signedUrl === 'string' ? body.signedUrl : null;
   if (!signed) return null;
-  try { return new URL(signed, baseUrl).toString(); } catch { return null; }
+  return musicDeliveryUrl(baseUrl, objectPath, 'publish', signed);
 }
 
 function durationLabel(seconds: number | null): string {
@@ -96,7 +91,8 @@ export async function GET(request: NextRequest) {
   const limit = Math.min(Math.max(Number.isFinite(parsedLimit) ? parsedLimit : 50, 1), MAX_LIMIT);
   const offset = Math.max(Number.isFinite(parsedOffset) ? parsedOffset : 0, 0);
 
-  const uploaded = await getUploadedTracks().catch((error) => {
+  // Blob is optional for read-only bundled playback. No need to log a warning for every visit.
+  const uploaded = process.env.NODE_ENV === 'production' && !process.env.BLOB_READ_WRITE_TOKEN ? [] : await getUploadedTracks().catch((error) => {
     console.warn('Blob music manifest unavailable; using verified bundled uploads:', error instanceof Error ? error.message : 'unknown error');
     return [] as Track[];
   });
@@ -104,10 +100,9 @@ export async function GET(request: NextRequest) {
   const legacy = [...TRACKS.filter((track) => !uploadedIds.has(track.id)), ...uploaded];
 
   const baseUrl = process.env.SUPABASE_URL?.replace(/\/$/, '');
-  const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY;
+  const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLIC_KEY || process.env.SUPABASE_ANON_KEY;
   let rows: CatalogueRow[] = [];
-  let supabaseAvailable = false;
-  if (baseUrl && publishableKey) {
+  if (baseUrl && publishableKey && isPublicSupabaseKey(publishableKey) && databaseTargetAllowed(process.env, new URL(request.url).hostname)) {
     try {
       const columns = [
         'track_id','release_id','track_title','track_number','audio_delivery_path',
@@ -117,7 +112,7 @@ export async function GET(request: NextRequest) {
       const res = await fetch(baseUrl + '/rest/v1/rp_public_music_catalogue?select=' + columns
         + '&order=published_at.desc.nullslast&limit=500',
         { headers: apiHeaders(publishableKey), cache: 'no-store', signal: AbortSignal.timeout(10000) });
-      if (res.ok) { rows = await res.json() as CatalogueRow[]; supabaseAvailable = true; }
+      if (res.ok) { const data = await res.json(); if (Array.isArray(data)) rows = data; }
       else console.warn('Supabase published music catalogue returned:', res.status);
     } catch (error) {
       console.warn('Supabase published music catalogue unavailable:', error instanceof Error ? error.message : 'unknown error');

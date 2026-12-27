@@ -19,7 +19,7 @@ export async function POST(req:NextRequest){
   const priceId=config.prices[plan];
   try{
     const price=await stripeRequest(config.secret,'prices/'+encodeURIComponent(priceId));
-    if(!approvedStripePrice(price,plan,priceId)||price.unit_amount!==catalog.amount_minor)return stripeJson({error:'The Stripe test price does not match the approved USD membership catalog'},503);
+    if(!approvedStripePrice(price,plan,priceId)||price.tax_behavior!=='inclusive'||price.unit_amount!==catalog.amount_minor)return stripeJson({error:'The Stripe test price does not match the approved USD membership catalog'},503);
     const a=await reserveAttempt(user,plan,priceId);
     if(!a||a.user_id!==user||a.plan_code!==plan||a.price_id!==priceId)return stripeJson({error:'A different test checkout already exists. Use the existing test account checkout.'},409);
     let session;
@@ -28,7 +28,7 @@ export async function POST(req:NextRequest){
       session=await stripeRequest(config.secret,'checkout/sessions/'+encodeURIComponent(a.session_id));
     }else{
       if(a.status!=='reserved'||Date.now()-Date.parse(a.created_at)>20*60*60*1000)return stripeJson({error:'Existing test checkout must be reviewed before retrying'},409);
-      const p=new URLSearchParams({mode:'subscription','line_items[0][price]':priceId,'line_items[0][quantity]':'1','payment_method_types[0]':'card',client_reference_id:a.id,success_url:config.siteOrigin+'/membership?stripe=returned',cancel_url:config.siteOrigin+'/membership?stripe=cancelled',allow_promotion_codes:'false'});
+      const p=new URLSearchParams({mode:'subscription','line_items[0][price]':priceId,'line_items[0][quantity]':'1','automatic_tax[enabled]':'true',client_reference_id:a.id,success_url:config.siteOrigin+'/membership?stripe=returned',cancel_url:config.siteOrigin+'/membership?stripe=cancelled',allow_promotion_codes:'false'});
       for(const [key,val] of Object.entries({rp_attempt_id:a.id,rp_user_id:user,rp_plan:plan,rp_price:priceId})){p.set('metadata['+key+']',val);p.set('subscription_data[metadata]['+key+']',val);}
       session=await stripeRequest(config.secret,'checkout/sessions',p,'rp_test_checkout_'+a.id);
       if(!validTestSession(session,a)||!isId(session.id,'cs_test_'))throw new Error('Unverified test session');

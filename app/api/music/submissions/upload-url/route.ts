@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { musicDeliveryUrl, PRIVATE_MUSIC as BUCKET } from '@/lib/musicStorage';
 import { getAuthenticatedUserId } from '@/lib/supabaseUser';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const BUCKET = 'rp-music-private';
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const AUDIO_TYPES: Record<string, string[]> = {
@@ -43,7 +44,7 @@ function safePath(path: string) {
 function supabaseConfig() {
   return {
     url: process.env.SUPABASE_URL?.endsWith('/') ? process.env.SUPABASE_URL.slice(0, -1) : process.env.SUPABASE_URL,
-    key: process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY,
+    key: process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLIC_KEY || process.env.SUPABASE_ANON_KEY,
   };
 }
 
@@ -74,7 +75,7 @@ export async function POST(request: NextRequest) {
   if (!Number.isFinite(size) || size <= 0 || size > maxBytes) {
     return jsonError(mediaType === 'audio' ? 'Audio files must be between 1 byte and 50 MB.' : 'Artwork files must be between 1 byte and 8 MB.', 413);
   }
-  if (!allowed[contentType]?.includes(extension)) {
+  if (!Object.hasOwn(allowed, contentType) || !allowed[contentType]?.includes(extension)) {
     return jsonError(mediaType === 'audio'
       ? 'Unsupported audio format. Use MP3, WAV, M4A, AAC, OGG or FLAC.'
       : 'Artwork must be a JPEG, PNG or WebP image.', 400);
@@ -99,40 +100,17 @@ export async function POST(request: NextRequest) {
       },
     );
     const result = await response.json().catch(() => ({})) as { url?: unknown; token?: unknown };
-    if (!response.ok || typeof result.url !== 'string' || typeof result.token !== 'string') {
+    // Some Storage versions include the token only in the URL.
+    const signedUploadUrl = response.ok ? musicDeliveryUrl(url, objectPath, 'upload', result.url, result.token) : null;
+    if (!signedUploadUrl) {
       console.error('Music signed-upload URL request failed:', response.status);
       return jsonError('Could not prepare secure music upload.', 502);
     }
-    // The Storage API returns a path relative to its own /storage/v1 base
-    // (for example: /object/upload/sign/<bucket>/<path>). Do not resolve that
-    // path against the project root or the storage prefix will be lost.
-    const projectOrigin = new URL(url).origin;
-    const returnedUrl = result.url.trim();
-    let signedUploadUrl: URL;
-    if (/^https?:\/\//i.test(returnedUrl)) {
-      signedUploadUrl = new URL(returnedUrl);
-    } else if (returnedUrl.startsWith('/storage/v1/')) {
-      signedUploadUrl = new URL(projectOrigin + returnedUrl);
-    } else {
-      signedUploadUrl = new URL(
-        projectOrigin + '/storage/v1/' + returnedUrl.replace(/^\/+/, ''),
-      );
-    }
-
-    // Only issue same-project signed upload URLs for the expected Storage path.
-    if (
-      signedUploadUrl.origin !== projectOrigin ||
-      !signedUploadUrl.pathname.startsWith('/storage/v1/object/upload/sign/')
-    ) {
-      console.error('Music signed-upload URL returned an unexpected path.');
-      return jsonError('Supabase returned an invalid private upload URL.', 502);
-    }
-    signedUploadUrl.searchParams.set('token', result.token);
     return NextResponse.json({
       submissionId,
       mediaType,
       objectPath,
-      uploadUrl: signedUploadUrl.toString(),
+      uploadUrl: signedUploadUrl,
       expiresInSeconds: 7200,
       maxBytes,
     }, { headers: { 'Cache-Control': 'no-store' } });
@@ -171,6 +149,16 @@ export async function DELETE(request: NextRequest) {
     return jsonError('Only your own incomplete submission uploads can be removed.', 400);
   }
 
+  // Never clean up a master that has become part of a saved submission.
+  for (const path of paths) {
+    const id = path.split('/')[1];
+    const linked = await fetch(url + '/rest/v1/music_submissions?select=id&id=eq.' + id + '&limit=1', {
+      headers: { apikey: key, Authorization: 'Bearer ' + accessToken },
+      cache: 'no-store', signal: AbortSignal.timeout(8000),
+    }).catch(() => null);
+    const rows = linked?.ok ? await linked.json().catch(() => null) : null;
+    if (!Array.isArray(rows) || rows.length) return jsonError('This upload cannot be cleared.', 409);
+  }
   const results = await Promise.all(paths.map(async (objectPath) => {
     const response = await fetch(
       url + '/storage/v1/object/' + BUCKET + '/' + safePath(objectPath),

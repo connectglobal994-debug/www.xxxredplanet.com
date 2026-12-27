@@ -28,7 +28,7 @@ export function sandboxConfig(env:Record<string,string|undefined>){
 }
 export function approvedStripePrice(value:unknown,plan:StripeTestPlan,priceId:string){
   const p=record(value),r=record(p.recurring);
-  return p.id===priceId&&p.livemode===false&&p.active===true&&p.type==='recurring'&&p.currency==='usd'&&p.unit_amount===TEST_AMOUNTS[plan]&&r.interval==='month'&&r.interval_count===1&&r.usage_type==='licensed'&&p.billing_scheme==='per_unit'&&!p.custom_unit_amount;
+  return p.id===priceId&&p.livemode===false&&p.active===true&&p.tax_behavior==='inclusive'&&p.type==='recurring'&&p.currency==='usd'&&p.unit_amount===TEST_AMOUNTS[plan]&&r.interval==='month'&&r.interval_count===1&&r.usage_type==='licensed'&&p.billing_scheme==='per_unit'&&!p.custom_unit_amount;
 }
 export function stripeCheckoutUrl(value:unknown):value is string{
   if(typeof value!=='string')return false;

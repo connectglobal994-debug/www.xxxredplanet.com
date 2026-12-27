@@ -47,17 +47,22 @@ export default function GrowthPage() {
       </section>
 
       <GrowthPlanner contact={whatsappNumber.replace(/\D/g,"")}/>
-      <section className="space-y-5">
-        <div><p className="font-mono text-xs uppercase tracking-widest text-neonCyan">Pilot offers · USD</p><h2 className="mt-2 text-2xl font-black uppercase">Simple starting plans</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-neutral-400">These are proposed pilot prices carried forward from the existing Red Planet implementation roadmap. They are not active checkout prices until the included services, taxes, provider fees, cancellation and refund terms are confirmed.</p></div>
+      <section className="space-y-5" id="services">
+        <div><h2 className="text-2xl font-black uppercase">Bring a project to Red Planet</h2>
+        <p className="mt-2 max-w-3xl text-sm leading-6 text-neutral-400">Get a written scope and quote before committing to a campaign. Submitting music is free. Paid services are open for enquiries while checkout is being verified.</p></div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {[
-            { name: 'Community', price: 'Free', detail: 'Account access, public catalogue and community updates.' },
-            { name: 'Creator', price: '$5 / month', detail: 'Creator profile, limited project tools and submission tracking.' },
-            { name: 'Artist Plus', price: '$15 / month', detail: 'Expanded artist workspace, release planning and defined support allowance.' },
-            { name: 'Label / Studio', price: 'From $49 / month', detail: 'Multi-member workspace and catalogue administration, scoped by agreement.' },
-            { name: 'Music submission review', price: '$10 one-time', detail: 'One defined review and written feedback; no guarantee of acceptance or promotion.' },
-            { name: 'AI membership', price: 'Free / $20 / $42', detail: 'Monthly USD membership plans with stated AI allowances.' },
-          ].map((plan) => <article key={plan.name} className="rounded-2xl border border-white/10 bg-white/[0.03] p-5"><h3 className="font-bold">{plan.name}</h3><p className="mt-3 text-2xl font-black text-white">{plan.price}</p><p className="mt-2 text-xs leading-5 text-neutral-400">{plan.detail}</p><Link href={plan.name==='AI membership'?'/membership':plan.name==='Community'?'/account':'#connection-planner'} className="mt-5 inline-flex text-sm font-semibold text-neonCyan">{plan.name==='AI membership'?'Compare AI plans':plan.name==='Community'?'Create an account':'Discuss this offer'} →</Link></article>)}
+            ['Music feedback','$10 USD · one time','One written review of your track. No promises of placement, streams or promotion.','/music/submit','Submit a track'],
+            ['Music campaigns','By quotation','Plan a release, define a listener audience and request a campaign budget.','/collaborations.html','Plan a release'],
+            ['Brand growth','By quotation','Choose channels and brief the team on your campaign. Advertising spend is agreed separately.','#connection-planner','Build a brief'],
+            ['Project partnerships','By quotation','Pitch your project, contributors and timeline.','/collaborations.html','Propose a collaboration'],
+            ['Careers','Free to apply','Browse opportunities and manage your applications.','/jobs','View openings'],
+            ['Membership','Free · $20 · $42','Compare monthly USD plans and AI usage allowances.','/membership','Compare plans'],
+          ].map(([name,price,detail,href,cta]) => <article key={name} className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+            <h3 className="font-bold">{name}</h3><p className="mt-3 text-2xl font-black text-white">{price}</p>
+            <p className="mt-2 flex-1 text-sm leading-6 text-neutral-400">{detail}</p>
+            <Link href={href!} className="mt-5 inline-flex text-sm font-semibold text-neonCyan">{cta} →</Link>
+          </article>)}
         </div>
       </section>
       <section className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">

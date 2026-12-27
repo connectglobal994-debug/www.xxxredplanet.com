@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { getAuthenticatedUserId } from '@/lib/supabaseUser';
 import { isPublicSupabaseKey } from '@/lib/publicSupabaseKey';
-import { AI_UUID as UUID, attachmentValid, normalizedMime, signedUploadUrl } from '@/lib/aiAttachments';
+import { resolveMembershipEntitlement } from '@/lib/membershipEntitlements';
+import { requiresProAudio, AI_UUID as UUID, attachmentValid, normalizedMime, signedUploadUrl } from '@/lib/aiAttachments';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,7 +35,17 @@ export async function POST(request: NextRequest) {
   const fileName = typeof body.fileName === 'string' ? body.fileName.trim().slice(0, 180) : '';
   const contentType = normalizedMime(body.contentType);
   const size = typeof body.size === 'number' ? body.size : Number.NaN;
-  if(!UUID.test(conversationId)||!attachmentValid(fileName,contentType,size))return NextResponse.json({error:'Unsupported attachment or size. Text: 10 MB, audio: 2 MB, video: 6 MB.'},{status:400});
+  if(!UUID.test(conversationId)||!attachmentValid(fileName,contentType,size,true))return NextResponse.json({error:'Unsupported attachment or size. Text up to 10 MiB, audio up to 2 MiB (10 MiB on Pro), video up to 6 MiB.'},{status:400});
+
+  if (requiresProAudio(contentType, size)) {
+    try {
+      if (!(await resolveMembershipEntitlement(userId)).isPro) {
+        return NextResponse.json({error:'Audio over 2 MiB requires an active Pro membership.'},{status:403});
+      }
+    } catch {
+      return NextResponse.json({error:'Could not verify Pro access. Try again later.'},{status:503});
+    }
+  }
 
   try {
     const conversationResponse = await fetch(

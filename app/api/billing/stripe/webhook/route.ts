@@ -1,3 +1,4 @@
+import {recordReviewEvent,reviewEvents} from '@/lib/musicReviewWebhook';
 import {NextRequest} from 'next/server';
 import {supabaseAdmin} from '@/lib/supabaseAdmin';
 import {stripeJson,getStripeTestConfig,stripeRequest,attemptById} from '@/lib/stripeSandbox';
@@ -19,6 +20,12 @@ export async function POST(req:NextRequest){
   let event:Record<string,unknown>;
   try{event=record(JSON.parse(raw));}catch{return stripeJson({error:'Invalid event'},400);}
   if(event.livemode!==false||!isId(event.id,'evt_')||typeof event.type!=='string'||!Number.isSafeInteger(event.created))return stripeJson({error:'Expected signed Stripe test event'},400);
+  if(reviewEvents.has(event.type)){
+    try {
+      const recorded=await recordReviewEvent(config,event);
+      if(recorded)return recorded;
+    }catch{return stripeJson({error:'Please retry review reconciliation.'},503);}
+  }
   if(!STRIPE_TEST_EVENTS.includes(event.type as StripeTestEvent))return stripeJson({received:true,ignored:true});
   const kind=event.type as StripeTestEvent,object=record(record(event.data).object);
   try{

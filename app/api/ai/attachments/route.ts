@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUserId } from '@/lib/supabaseUser';
 import { isPublicSupabaseKey } from '@/lib/publicSupabaseKey';
-import { AI_UUID as UUID, attachmentValid, normalizedMime, ownedAttachmentPath, metadataMatches } from '@/lib/aiAttachments';
+import { resolveMembershipEntitlement } from '@/lib/membershipEntitlements';
+import { requiresProAudio, AI_UUID as UUID, attachmentValid, normalizedMime, ownedAttachmentPath, metadataMatches } from '@/lib/aiAttachments';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,11 +35,21 @@ export async function POST(request: NextRequest) {
   const contentType = normalizedMime(body.contentType);
   const size = typeof body.size === 'number' ? body.size : Number.NaN;
 
-  if (!UUID.test(conversationId) || !attachmentValid(fileName,contentType,size)) {
+  if (!UUID.test(conversationId) || !attachmentValid(fileName,contentType,size,true)) {
     return NextResponse.json({ error: 'Invalid attachment metadata.' }, { status: 400 });
   }
   if (!ownedAttachmentPath(objectPath,userId,conversationId)) {
     return NextResponse.json({ error: 'Attachment path is outside your private conversation folder.' }, { status: 403 });
+  }
+
+  if (requiresProAudio(contentType, size)) {
+    try {
+      if (!(await resolveMembershipEntitlement(userId)).isPro) {
+        return NextResponse.json({error:'Audio over 2 MiB requires an active Pro membership.'},{status:403});
+      }
+    } catch {
+      return NextResponse.json({error:'Could not verify Pro access. Try again later.'},{status:503});
+    }
   }
 
   try {

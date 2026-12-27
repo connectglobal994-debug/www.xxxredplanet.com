@@ -1,13 +1,21 @@
 // Media and text upload limits are checked on both intent and finalization.
+export const MIB=1024*1024;
+export const STANDARD_AUDIO_BYTES=2*MIB;
+export const PRO_AUDIO_BYTES=10*MIB;
+export const PRO_VOICE_SECONDS=600;
+export const STANDARD_VOICE_SECONDS=120;
+export const PHOTO_BYTES=2*MIB;
+export const PHOTO_EDGE=1600;
+
 const TYPES: Record<string,{extensions:string[];max:number}>={
   'text/plain':{extensions:['txt'],max:10*1024*1024},
   'text/markdown':{extensions:['md','markdown'],max:10*1024*1024},
   'text/csv':{extensions:['csv'],max:10*1024*1024},
   'application/json':{extensions:['json'],max:10*1024*1024},
-  'audio/webm':{extensions:['webm'],max:2*1024*1024},
-  'audio/mp4':{extensions:['m4a','mp4'],max:2*1024*1024},
-  'audio/mpeg':{extensions:['mp3'],max:2*1024*1024},
-  'audio/wav':{extensions:['wav'],max:2*1024*1024},
+  'audio/webm':{extensions:['webm'],max:STANDARD_AUDIO_BYTES},
+  'audio/mp4':{extensions:['m4a','mp4'],max:STANDARD_AUDIO_BYTES},
+  'audio/mpeg':{extensions:['mp3'],max:STANDARD_AUDIO_BYTES},
+  'audio/wav':{extensions:['wav'],max:STANDARD_AUDIO_BYTES},
   'video/mp4':{extensions:['mp4'],max:6*1024*1024},
   'video/webm':{extensions:['webm'],max:6*1024*1024},
 };
@@ -16,9 +24,12 @@ export function normalizedMime(value:unknown) {
   return typeof value==='string'?(value.split(';')[0]??'').trim().toLowerCase():'';
 }
 export function isMediaMime(value:string){return value.startsWith('audio/')||value.startsWith('video/');}
-export function attachmentValid(name:string,mime:string,size:number){
+export function requiresProAudio(mime:string,size:number){
+  return mime.startsWith('audio/')&&size>STANDARD_AUDIO_BYTES;
+}
+export function attachmentValid(name:string,mime:string,size:number,pro=false){
   const type=Object.hasOwn(TYPES,mime)?TYPES[mime]:undefined;
-  return !!type&&name.length>0&&name.length<=180&&!/[\\/\x00-\x1f]/.test(name)&&type.extensions.includes(name.split('.').pop()?.toLowerCase()??'')&&Number.isSafeInteger(size)&&size>0&&size<=type.max;
+  return !!type&&name.length>0&&name.length<=180&&!/[\\/\x00-\x1f]/.test(name)&&type.extensions.includes(name.split('.').pop()?.toLowerCase()??'')&&Number.isSafeInteger(size)&&size>0&&size<=(pro&&mime.startsWith('audio/')?PRO_AUDIO_BYTES:type.max);
 }
 export function ownedAttachmentPath(path:string,user:string,conversation:string){
   const parts=path.split('/');
@@ -45,4 +56,11 @@ export function metadataMatches(info:unknown,mime:string,size:number){
 }
 export function mediaProcessingAllowed(provider:string|undefined,enabled:string|undefined,consent:unknown){
   return provider==='gemini'&&enabled==='true'&&consent===true;
+}
+
+export function imageProcessingAllowed(provider:string|undefined,enabled:string|undefined,consent:unknown,tier:unknown) {
+  return tier==='pro' && (provider==='openai'||provider==='gemini') && enabled==='true' && consent===true;
+}
+export function voiceClock(seconds:number) {
+  return Math.floor(seconds/60)+':'+String(Math.floor(seconds%60)).padStart(2,'0');
 }
