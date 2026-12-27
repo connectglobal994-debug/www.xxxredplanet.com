@@ -41,12 +41,12 @@ export function splitKnowledge(text: string): string[] {
     let end = Math.min(start + 3400, points.length);
     if (end < points.length) {
       const earliest = end - 450;
-      while (end > earliest && !/\s/u.test(points[end])) end--;
+      while (end > earliest && !/\s/u.test(points[end] ?? "")) end--;
       if (end === earliest) end = Math.min(start+3400,points.length);
     }
     const section = points.slice(start,end).join('').trim();
     if (section) {
-      if (Array.from(section).length < 30 && sections.length) sections[sections.length-1] += '\n' + section;
+      if (Array.from(section).length < 30 && sections.length) sections[sections.length-1] = (sections[sections.length-1] ?? '') + '\n' + section;
       else sections.push(section);
     }
     start = end;
