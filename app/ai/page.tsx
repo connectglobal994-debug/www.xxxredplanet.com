@@ -3,6 +3,7 @@
 // Red Planet chat workspace: authorized conversation storage and explicit model consent.
 
 'use client';
+import {COURSES} from '@/lib/academyCurriculum';
 
 import { useState, useRef, useEffect } from 'react';
 import Image from 'next/image';
@@ -76,7 +77,11 @@ export default function RedPlanetAIPage() {
         setSessionReady(true);
         if (window.location.hash === '#career-coach') setInput(previous => previous || CAREER_PROMPT);
         if (window.location.hash === '#math') setInput('Solve 2x + 3 = 11');
-        if (window.location.hash === '#academy') setInput('Help me study the Red Planet operating standards. Explain one concept, then ask me a practice question.');
+        if (window.location.hash === '#academy') {
+          const code=new URL(window.location.href).searchParams.get('course');
+          const lesson=COURSES.find(c=>c.code===code)||COURSES[0];
+          setInput('Help me study '+lesson.title+'. Explain one concept, give a practical example, then ask me a practice question.');
+        }
         if (!signedIn) {
           return;
         }
@@ -519,3 +524,4 @@ export default function RedPlanetAIPage() {
     </div>
   </main>;
 }
+

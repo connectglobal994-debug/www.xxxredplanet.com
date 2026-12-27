@@ -1,16 +1,21 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {getAuthenticatedUserId} from '@/lib/supabaseUser';
 import {workspaceRest,privateHeaders,sameOrigin} from '@/lib/workspaceData';
-import {passedCourse} from '@/lib/academyCurriculum';
+import {COURSES,passedCourse} from '@/lib/academyCurriculum';
 export const dynamic='force-dynamic';
 const json=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:privateHeaders});
 export async function GET(request:NextRequest){
  const id=await getAuthenticatedUserId(request);if(!id)return json({error:'Sign in to view your learning progress.'},401);
+ const course=request.nextUrl.searchParams.get('course'),rawPage=Number(request.nextUrl.searchParams.get('page')||0);
+ if(course&&!COURSES.some(c=>c.code===course))return json({error:'Unknown course.'},400);
+ const page=Number.isSafeInteger(rawPage)&&rawPage>=0&&rawPage<=10000?rawPage:0,limit=course?12:20;
+ const params=new URLSearchParams({published:'eq.true',visibility:'eq.team',select:'id,title,course_code,body',order:'created_at.desc,id.asc',limit:String(limit+1),offset:String(page*limit)});
+ if(course)params.set('course_code','eq.'+course);
  try{
   const [progress,materials]=await Promise.all([
     workspaceRest(request,'rp_training_progress?user_id=eq.'+encodeURIComponent(id)+'&select=course_code,status,completed_at'),
-    workspaceRest(request,'rp_training_materials?published=eq.true&select=id,title,course_code,body&order=created_at.desc&limit=50'),
-  ]);return json({progress,materials});
+    workspaceRest<Record<string,unknown>[]>(request,'rp_training_materials?'+params.toString()),
+  ]);return json({progress,materials:materials.slice(0,limit),hasMore:materials.length>limit});
  }catch{return json({error:'Learning storage unavailable. Try again later.'},503);}
 }
 export async function POST(request:NextRequest){

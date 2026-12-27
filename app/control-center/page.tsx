@@ -190,10 +190,10 @@ export default function ControlCenterPage() {
                 <span className="mt-4 inline-flex text-[10px] uppercase tracking-wider text-neonCyan">Open TV desk ↗</span>
               </Link>
             )}
-            {(identity.roles || []).some((role) => ['administrator', 'platform_owner', 'editor'].includes(role)) && (
+            {identity.isAdministrator && (
               <Link href="/admin/ai-knowledge" className="rounded-2xl border border-white/10 bg-white/[0.025] p-5 transition hover:border-neonCyan/50">
-                <p className="text-sm font-semibold">AI knowledge library</p>
-                <p className="mt-2 text-xs leading-5 text-neutral-400">Manage approved sources and training knowledge used by the assistant</p>
+                <p className="text-sm font-semibold">AI Training & Knowledge Center</p>
+                <p className="mt-2 text-xs leading-5 text-neutral-400">Import and review learning resources, approved knowledge documents and searchable sections</p>
                 <span className="mt-4 inline-flex text-[10px] uppercase tracking-wider text-neonCyan">Open library ↗</span>
               </Link>
             )}
@@ -207,3 +207,4 @@ export default function ControlCenterPage() {
     </div>
   </main>;
 }
+
