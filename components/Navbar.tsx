@@ -270,8 +270,6 @@ export default function Sidebar() {
         </div>
       )}
 
-      {/* Spacer so page content clears the fixed desktop sidebar */}
-      <div className="hidden xl:block xl:w-72 flex-shrink-0" aria-hidden="true" />
     </>
   );
 }
