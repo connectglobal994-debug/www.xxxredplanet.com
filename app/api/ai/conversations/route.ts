@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUserId } from '@/lib/supabaseUser';
+import { historyPage, historyQuery, parseHistoryCursor } from '@/lib/aiHistory';
+import { isPublicSupabaseKey } from '@/lib/publicSupabaseKey';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,14 +17,23 @@ export async function GET(request: NextRequest) {
   const userId = await getAuthenticatedUserId(request);
   const url = baseUrl(), key = publicKey(), token = tokenOf(request);
   if (!userId || !token) return NextResponse.json({ error: 'Sign in to load AI conversations.' }, { status: 401 });
-  if (!url || !key) return NextResponse.json({ error: 'AI conversation storage is not configured.' }, { status: 503 });
+  if (!url || !key || !isPublicSupabaseKey(key)) return NextResponse.json({ error: 'AI conversation storage is not configured.' }, { status: 503 });
+  const rawCursor=request.nextUrl.searchParams.get('cursor');
+  const cursor=rawCursor===null?null:parseHistoryCursor(rawCursor);
+  if(rawCursor!==null&&!cursor)return NextResponse.json({error:'Invalid conversation page.'},{status:400});
+  const params=historyQuery('updated_at',30,cursor);
+  params.set('owner_user_id','eq.'+userId);
+  params.set('select','id,title,mode,created_at,updated_at,last_message_at');
   try {
     const response = await fetch(
-      url + '/rest/v1/rp_ai_conversations?owner_user_id=eq.' + userId + '&select=id,title,mode,created_at,updated_at,last_message_at&order=updated_at.desc&limit=30',
+      url + '/rest/v1/rp_ai_conversations?' + params.toString(),
       { headers: { apikey: key, Authorization: 'Bearer ' + token }, cache: 'no-store', signal: AbortSignal.timeout(8000) },
     );
     if (!response.ok) return NextResponse.json({ error: 'Could not load your saved conversations.' }, { status: 503 });
-    return NextResponse.json({ conversations: await response.json() }, { headers: { 'Cache-Control': 'private, no-store' } });
+    const rows=await response.json();
+    if(!Array.isArray(rows))throw new Error('Invalid history response');
+    const page=historyPage(rows,'updated_at',30);
+    return NextResponse.json({ conversations: page.items, nextCursor:page.nextCursor }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch {
     return NextResponse.json({ error: 'AI conversation storage is temporarily unavailable.' }, { status: 503 });
   }

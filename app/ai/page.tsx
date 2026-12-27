@@ -7,6 +7,7 @@
 import { useState, useRef, useEffect } from 'react';
 import Image from 'next/image';
 import {savedDestination} from '@/lib/aiShortcuts';
+import {mergeUniqueHistory} from '@/lib/aiHistory';
 import {preparePhoto} from '@/components/ai/preparePhoto';
 import VoiceRecorder from '@/components/ai/VoiceRecorder';
 import { normalizedMime, isMediaMime, attachmentValid } from '@/lib/aiAttachments';
@@ -48,6 +49,9 @@ export default function RedPlanetAIPage() {
   const [depth,setDepth]=useState<AnswerDepth>('balanced');
   const [conversations,setConversations]=useState<Conversation[]>([]);
   const [historyBusy,setHistoryBusy]=useState(false);
+  const [chatCursor,setChatCursor]=useState<string|null>(null);
+  const [messageCursor,setMessageCursor]=useState<string|null>(null);
+  const olderScroll=useRef<{height:number;top:number}|null>(null);
   const [notice,setNotice]=useState('');
   const [error, setError] = useState<string | null>(null);
   const [accountId,setAccountId]=useState('');
@@ -60,7 +64,9 @@ export default function RedPlanetAIPage() {
 
   useEffect(() => {
     const feed=feedRef.current;
-    if(feed)feed.scrollTo({top:feed.scrollHeight,behavior:'smooth'});
+    if(!feed)return;
+    if(olderScroll.current){const previous=olderScroll.current;olderScroll.current=null;feed.scrollTop=previous.top+feed.scrollHeight-previous.height;return;}
+    feed.scrollTo({top:feed.scrollHeight,behavior:'smooth'});
   }, [messages, loading]);
 
   useEffect(() => {
@@ -105,9 +111,10 @@ export default function RedPlanetAIPage() {
           setUsage(providerData.usage??null);
         }
         if (conversationsResponse.ok) {
-          const conversationData = await conversationsResponse.json() as { conversations?: Conversation[] };
+          const conversationData = await conversationsResponse.json() as { conversations?: Conversation[]; nextCursor?:string|null };
           const savedChats=Array.isArray(conversationData.conversations)?conversationData.conversations:[];
           setConversations(savedChats);
+          setChatCursor(conversationData.nextCursor??null);
           const latest=savedChats[0];
           if (latest?.id) {
             setConversationId(latest.id);
@@ -115,7 +122,7 @@ export default function RedPlanetAIPage() {
             const historyResponse = await fetch('/api/ai/conversations/' + latest.id + '/messages', { cache: 'no-store' });
             if (!active) return;
             if (historyResponse.ok) {
-              const history = await historyResponse.json() as { messages?: Array<{ id: string; role: 'user' | 'assistant'; content: string; provider?: string; metadata?: { destination?:string; photoShared?:boolean; sources?: Array<{ title: string; course_code: string }> } }> };
+              const history = await historyResponse.json() as { nextCursor?:string|null; messages?: Array<{ id: string; role: 'user' | 'assistant'; content: string; provider?: string; metadata?: { destination?:string; photoShared?:boolean; sources?: Array<{ title: string; course_code: string }> } }> };
               const saved = Array.isArray(history.messages) ? history.messages.map((item) => ({
                 id: item.id,
                 role: item.role,
@@ -126,6 +133,7 @@ export default function RedPlanetAIPage() {
                 sources: item.metadata?.sources || [],
               })) : [];
               setMessages([...INITIAL_MESSAGES, ...saved]);
+              setMessageCursor(history.nextCursor??null);
             }
           }
         }
@@ -231,26 +239,49 @@ export default function RedPlanetAIPage() {
   }
 
   async function refreshConversations(){
-    try{const r=await fetch('/api/ai/conversations',{cache:'no-store'});if(r.ok){const d=await r.json();if(Array.isArray(d.conversations))setConversations(d.conversations);}}catch{}
+    try{const r=await fetch('/api/ai/conversations',{cache:'no-store'});if(r.ok){const d=await r.json();if(Array.isArray(d.conversations)){setConversations(d.conversations);setChatCursor(d.nextCursor??null);}}}catch{}
+  }
+  async function loadOlderChats(){
+    if(!chatCursor||locked)return;
+    setHistoryBusy(true);setError(null);
+    try{
+      const r=await fetch('/api/ai/conversations?cursor='+encodeURIComponent(chatCursor),{cache:'no-store'});
+      const d=await r.json() as {conversations?:Conversation[];nextCursor?:string|null;error?:string};
+      if(!r.ok||!Array.isArray(d.conversations))throw new Error(d.error||'Could not load older chats.');
+      setConversations(previous=>mergeUniqueHistory(previous,d.conversations!));setChatCursor(d.nextCursor??null);
+    }catch(cause){setError(cause instanceof Error?cause.message:'Could not load older chats.');}finally{setHistoryBusy(false);}
+  }
+  async function loadOlderMessages(){
+    if(!conversationId||!messageCursor||locked)return;
+    setHistoryBusy(true);setError(null);
+    try{
+      const r=await fetch('/api/ai/conversations/'+encodeURIComponent(conversationId)+'/messages?cursor='+encodeURIComponent(messageCursor),{cache:'no-store'});
+      const d=await r.json() as {messages?:SavedMessage[];nextCursor?:string|null;error?:string};
+      if(!r.ok||!Array.isArray(d.messages))throw new Error(d.error||'Could not load older messages.');
+      const older=d.messages.map(m=>({...m,destination:m.metadata?.destination,photoShared:m.metadata?.photoShared===true,sources:m.metadata?.sources||[]}));
+      const feed=feedRef.current;if(feed)olderScroll.current={height:feed.scrollHeight,top:feed.scrollTop};
+      setMessages(previous=>[...INITIAL_MESSAGES,...mergeUniqueHistory<Message>(older,previous.filter(m=>m.id!=='m1'))]);
+      setMessageCursor(d.nextCursor??null);
+    }catch(cause){setError(cause instanceof Error?cause.message:'Could not load older messages.');}finally{setHistoryBusy(false);}
   }
   async function openConversation(id:string){
     if(!id||locked)return;
     setHistoryBusy(true);setError(null);setNotice('');
     try{
       const r=await fetch('/api/ai/conversations/'+encodeURIComponent(id)+'/messages',{cache:'no-store'});
-      const d=await r.json() as {messages?:SavedMessage[];error?:string};
+      const d=await r.json() as {messages?:SavedMessage[];nextCursor?:string|null;error?:string};
       if(!r.ok||!Array.isArray(d.messages))throw new Error(d.error||'Could not load conversation.');
-      setNavigationOpen(false);setConversationId(id);setMessages([...INITIAL_MESSAGES,...d.messages.map(m=>({...m,destination:m.metadata?.destination,photoShared:m.metadata?.photoShared===true,sources:m.metadata?.sources||[]}))]);setAiMode('reference');setAttachments([]);setPhoto(null);setMediaConsent(false);setAttachmentMessage('');setInput('');
+      setNavigationOpen(false);setConversationId(id);setMessageCursor(d.nextCursor??null);setMessages([...INITIAL_MESSAGES,...d.messages.map(m=>({...m,destination:m.metadata?.destination,photoShared:m.metadata?.photoShared===true,sources:m.metadata?.sources||[]}))]);setAiMode('reference');setAttachments([]);setPhoto(null);setMediaConsent(false);setAttachmentMessage('');setInput('');
     }catch(cause){setError(cause instanceof Error?cause.message:'Could not load conversation.');}finally{setHistoryBusy(false);}
   }
   function exportConversation(){
     const content=messages.filter(m=>m.id!=='m1').map(m=>m.role.toUpperCase()+'\n'+m.content).join('\n\n---\n\n');
-    const url=URL.createObjectURL(new Blob([content],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='red-planet-conversation.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setNotice('Conversation export prepared.');
+    const url=URL.createObjectURL(new Blob([content],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='red-planet-conversation.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setNotice(messageCursor?'Export includes the loaded messages. Load earlier messages for a more complete export.':'Conversation export prepared.');
   }
   async function copyAnswer(content:string){try{await navigator.clipboard.writeText(content);setNotice('Answer copied.');}catch{setNotice('Clipboard is unavailable; select the answer text to copy.');}}
   function startNewConversation() {
     if(!authenticated||locked)return;
-    setNavigationOpen(false);setConversationId(null);setMessages(INITIAL_MESSAGES);setAttachments([]);setPhoto(null);setMediaConsent(false);
+    setNavigationOpen(false);setConversationId(null);setMessageCursor(null);setMessages(INITIAL_MESSAGES);setAttachments([]);setPhoto(null);setMediaConsent(false);
     setError(null);setInput('');setAttachmentMessage('');setNotice('');setAiMode('reference');inputRef.current?.focus();
   }
   function togglePin(id:string){
@@ -342,7 +373,8 @@ export default function RedPlanetAIPage() {
           <input id="chat-search" value={chatSearch} onChange={e=>setChatSearch(e.target.value)} className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 p-2 text-sm" placeholder="Search chats"/>
           <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">{visibleChats.map(c=><div key={c.id} className={'flex items-center rounded-lg '+(conversationId===c.id?'bg-white/10':'hover:bg-white/5')}><button type="button" disabled={locked} onClick={()=>void openConversation(c.id)} className="min-w-0 flex-1 truncate px-2 py-2 text-left text-sm disabled:opacity-40">{c.title||'New chat'}</button><button type="button" disabled={!accountId} aria-label={(pinned.includes(c.id)?'Unpin ':'Pin ')+c.title} aria-pressed={pinned.includes(c.id)} onClick={()=>togglePin(c.id)} className="px-2 py-2 text-lg text-amber-200 disabled:opacity-40">{pinned.includes(c.id)?'★':'☆'}</button></div>)}
           {!visibleChats.length&&<p className="py-2 text-xs text-neutral-500">{authenticated?'No matching conversations.':'Sign in to see your chats.'}</p>}</div>
-          <p className="mt-2 text-xs text-neutral-500">Chats are saved to your account. Pins are kept on this device.</p>
+          {chatCursor&&<button type="button" disabled={locked} onClick={()=>void loadOlderChats()} className="mt-2 w-full rounded-lg border border-white/15 px-3 py-2 text-xs disabled:opacity-40">Load older chats</button>}
+          <p className="mt-2 text-xs text-neutral-500">Chats are saved to your account. Search covers loaded chats; load older chats to search further. Pins are kept on this device.</p>
         </div>
         <div className="mt-5 border-t border-white/10 pt-4"><a href="/account" className="block rounded-lg px-3 py-2 text-sm hover:bg-white/10">{authenticated?'Account settings':'Sign in / Create account'}</a><a href="/membership" className="block rounded-lg px-3 py-2 text-sm font-semibold text-neonCyan hover:bg-white/10">Plans & billing →</a></div>
       </aside>
@@ -371,6 +403,7 @@ export default function RedPlanetAIPage() {
           
           {/* Chat Feed */}
           <div ref={feedRef} role="log" aria-live="polite" aria-label="Conversation" className="min-h-32 flex-1 overflow-y-auto px-4 py-5 sm:px-8 space-y-6">
+            {messageCursor&&<div className="flex justify-center"><button type="button" disabled={locked} onClick={()=>void loadOlderMessages()} className="rounded-lg border border-white/15 px-4 py-2 text-sm disabled:opacity-40">Load earlier messages</button></div>}
             {messages.length===1&&<div className="mx-auto flex min-h-full max-w-xl flex-col items-center justify-center gap-4 text-center">
               <svg width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true">
                 <defs><radialGradient id="planet" cx="30%" cy="25%" r="78%"><stop stopColor="#ff8657"/><stop offset=".6" stopColor="#de3118"/><stop offset="1" stopColor="#671632"/></radialGradient></defs>
