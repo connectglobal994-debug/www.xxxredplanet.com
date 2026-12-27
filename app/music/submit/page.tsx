@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import MusicReviewCheckout from '@/components/billing/MusicReviewCheckout';
+import { musicExtension, musicMime, MUSIC_AUDIO_MAX, MUSIC_ARTWORK_MAX } from '@/lib/musicFormats';
 
 type Submission = {
   id: string;
@@ -14,13 +15,7 @@ type Submission = {
   review_notes: string | null;
 };
 
-type UploadIntent = { objectPath: string; uploadUrl: string };
-
-const AUDIO_TYPES = new Set([
-  'audio/mpeg','audio/wav','audio/x-wav','audio/mp4','audio/x-m4a',
-  'audio/aac','audio/ogg','audio/flac','audio/webm',
-]);
-const ARTWORK_TYPES = new Set(['image/jpeg','image/png','image/webp']);
+type UploadIntent = { objectPath: string; uploadUrl: string; contentType: string };
 
 export default function MusicSubmissionPage() {
   const [sessionReady, setSessionReady] = useState(false);
@@ -92,6 +87,8 @@ export default function MusicSubmissionPage() {
   }, [refreshList]);
 
   async function prepareUpload(submissionId: string, mediaType: 'audio' | 'artwork', file: File): Promise<UploadIntent> {
+    const contentType = musicMime(mediaType, musicExtension(file.name), file.type);
+    if (!contentType) throw new Error('The '+mediaType+' filename and file type do not match a supported format.');
     let response: Response;
     try {
       response = await fetch('/api/music/submissions/upload-url', {
@@ -101,7 +98,7 @@ export default function MusicSubmissionPage() {
           submissionId,
           mediaType,
           fileName: file.name,
-          contentType: file.type,
+          contentType,
           size: file.size,
         }),
       });
@@ -110,10 +107,10 @@ export default function MusicSubmissionPage() {
     }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || 'Could not prepare the private ' + mediaType + ' upload.');
-    if (typeof data.objectPath !== 'string' || typeof data.uploadUrl !== 'string') {
+    if (typeof data.objectPath !== 'string' || typeof data.uploadUrl !== 'string' || data.contentType !== contentType) {
       throw new Error('Red Planet returned an incomplete ' + mediaType + ' upload link. No file was uploaded.');
     }
-    return { objectPath: data.objectPath, uploadUrl: data.uploadUrl };
+    return { objectPath: data.objectPath, uploadUrl: data.uploadUrl, contentType };
   }
 
   async function uploadToSignedUrl(intent: UploadIntent, file: File, mediaType: 'audio' | 'artwork') {
@@ -122,7 +119,7 @@ export default function MusicSubmissionPage() {
       response = await fetch(intent.uploadUrl, {
         method: 'PUT',
         headers: {
-          'Content-Type': file.type,
+          'Content-Type': intent.contentType,
           'x-upsert': 'false',
           'cache-control': 'max-age=3600',
         },
@@ -152,9 +149,9 @@ export default function MusicSubmissionPage() {
     setStatus('');
     if (artistName.trim().length < 2 || title.trim().length < 2) { setError('Enter an artist name and title of at least two characters each.'); return; }
     if (!audioFile) { setError('Choose an audio master before saving.'); return; }
-    if (!AUDIO_TYPES.has(audioFile.type)) { setError('Upload a supported audio file: MP3, WAV, M4A, AAC, OGG, FLAC or WebM.'); return; }
-    if (audioFile.size > 50 * 1024 * 1024) { setError('Audio files must be 50 MB or smaller.'); return; }
-    if (artworkFile && (!ARTWORK_TYPES.has(artworkFile.type) || artworkFile.size > 8 * 1024 * 1024)) {
+    if (!musicMime('audio', musicExtension(audioFile.name), audioFile.type)) { setError('Audio filename and file type must match. Export as MP3, WAV, M4A, AAC, OGG, FLAC or WebM; if the browser cannot identify the format, re-export the file.'); return; }
+    if (audioFile.size <= 0 || audioFile.size > MUSIC_AUDIO_MAX) { setError('Audio files must be 50 MB or smaller.'); return; }
+    if (artworkFile && (!musicMime('artwork', musicExtension(artworkFile.name), artworkFile.type) || artworkFile.size <= 0 || artworkFile.size > MUSIC_ARTWORK_MAX)) {
       setError('Artwork must be JPEG, PNG or WebP and 8 MB or smaller.');
       return;
     }
