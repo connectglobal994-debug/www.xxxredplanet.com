@@ -3,6 +3,12 @@
 
 Red Planet is being developed as one branded digital platform with a shared identity and connected service areas. The website is the front door; secure backend services will power member accounts, media, AI workflows, collaboration tools and (in a later phase) cloud-hosted trading.
 
+## Official commercial portal
+
+**[Enter the RED PLANET commercial platform](https://www.xxxredplanet.com/)** — the canonical address for the Vercel-hosted website. This repository’s `main` branch preserves the earlier static implementation; its feature notes below describe that legacy branch, not the current commercial deployment.
+
+The cinematic Aura experience at [redplanet.com](https://redplanet.com/) is on a separate hosting service at present. The planned entrance link to the commercial portal requires confirmation and editing in that hosting project; no DNS migration or automatic redirect is assumed.
+
 ## Vision
 Build a professional, creator-led ecosystem where people can discover music, learn with AI, find opportunities, collaborate with artists and organizations, manage projects and access specialist tools through one Red Planet account.
 
