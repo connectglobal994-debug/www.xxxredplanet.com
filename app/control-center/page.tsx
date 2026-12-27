@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import AdminCommandCenter from '@/components/admin/AdminCommandCenter';
 import { useCallback, useEffect, useState } from 'react';
 import {interpretHealth,type HealthStatus} from '@/lib/controlCenterHealth';
 
@@ -140,6 +141,7 @@ export default function ControlCenterPage() {
         {identity.isAdministrator && <span className="rounded-full border border-emerald-400/30 px-2.5 py-1 text-[10px] font-semibold uppercase text-emerald-300">Administrator</span>}
       </section>
 
+      {identity.isAdministrator && <AdminCommandCenter/>}
       <section className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5"><p className="text-xs text-neutral-400">Department workspaces</p><p className="mt-2 text-3xl font-semibold">{departments.length}</p><p className="mt-1 text-xs text-neutral-500">Connected entry points</p></div>
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5"><p className="text-xs text-neutral-400">Responsive services</p><p className="mt-2 text-3xl font-semibold">{checks.filter(x => x.status === 'online').length}<span className="text-lg text-neutral-500"> / {checks.length}</span></p><p className="mt-1 text-xs text-neutral-500">Read-only endpoint tests</p></div>
@@ -147,7 +149,7 @@ export default function ControlCenterPage() {
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5"><p className="text-xs text-neutral-400">Account session</p><p className="mt-2 text-lg font-semibold">Verified</p><p className="mt-1 text-xs text-neutral-500">Roles resolved server-side</p></div>
       </section>
 
-      <section className="mt-10">
+      <section id="platform-health" className="mt-10">
         <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs uppercase tracking-[0.2em] text-marsRed-bright">System telemetry</p><h2 className="mt-2 text-xl font-semibold">Platform health</h2></div><p className="text-xs text-neutral-500">Last checked: {lastChecked || 'Checking…'}</p></div>
         <div className="mt-4 flex flex-wrap items-center gap-2">{(['all','attention','online','restricted'] as const).map(status=><button key={status} onClick={()=>setHealthFilter(status)} aria-pressed={healthFilter===status} className={'rounded-lg border px-3 py-2 text-xs font-semibold '+(healthFilter===status?'border-cyan-400/50 text-cyan-200':'border-white/10 text-neutral-400')}>{status==='all'?'All services':status==='attention'?'Needs attention':status==='online'?'Responsive':'Protected'}</button>)}</div>
         <div className="mt-4 grid gap-3 md:grid-cols-2">

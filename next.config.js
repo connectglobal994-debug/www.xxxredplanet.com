@@ -93,6 +93,13 @@ const nextConfig = {
           },
         ],
       },
+      {
+        source: '/account/recover',
+        headers: [
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'Cache-Control', value: 'private, no-store, max-age=0' },
+        ],
+      },
     ];
   },
 };

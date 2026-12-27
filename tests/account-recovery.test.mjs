@@ -8,7 +8,7 @@ const source = read('public/account-recovery.js').replace(/^import .*\n/, '');
 const origin = 'https://www.xxxredplanet.com';
 const code = '?code=mock-single-use-code';
 
-function browser({ exchangeError, redirectType = 'recovery', expired = false, updateError, requestError } = {}) {
+function browser({ exchangeError, redirectType = 'recovery', expired = false, updateError, requestError, otpError } = {}) {
   let now = Date.now();
   let count = 0;
   const saved = new Map([['regular-session', 'existing-user']]);
@@ -51,6 +51,14 @@ function browser({ exchangeError, redirectType = 'recovery', expired = false, up
         };
         storage.setItem(storageKey, JSON.stringify(session));
         return { data: { session, user, redirectType }, error: exchangeError };
+      },
+      async verifyOtp({token_hash, type}) {
+        log.push(['verifyOtp', type, token_hash]);
+        if (otpError) return {error: otpError};
+        const user = {id: 'recovery-user'};
+        const session = {user,access_token:'mock-access',refresh_token:'mock-refresh',expires_at:Math.floor(now/1000)+(expired?-1:3600)};
+        storage.setItem(storageKey,JSON.stringify(session));
+        return {data:{session,user}};
       },
       async updateUser(input) {
         log.push(['update', Object.keys(input)]);
@@ -136,4 +144,33 @@ test('invalid email is rejected and provider throttling is never retried automat
   assert.equal(await send(), 'limited');
   assert.equal(log.filter(([type]) => type === 'request').length, 1);
   assert.equal(saved.size, 1);
+});
+
+const recoveryHash = 'a'.repeat(56);
+test('hash links never consume recovery credentials when opened or previewed; verify only on explicit confirmation', async () => {
+  const { start, log, saved } = browser();
+  const url = '?token_hash='+recoveryHash+'&type=recovery';
+  const preview = await start(url), flow = await start(url);
+  assert.equal(preview.mode,'confirm');
+  assert.equal(flow.mode,'confirm');
+  assert.equal(log.some(([name])=>name==='verifyOtp'),false);
+  const reset = await flow.confirm();
+  assert.equal(reset.mode,'password');
+  assert.equal((await flow.confirm()).mode,'invalid');
+  assert.equal(await reset.update('valid-password-fixture'),true);
+  assert.equal(log.filter(([name])=>name==='verifyOtp').length,1);
+  assert.deepEqual([...saved],[['regular-session','existing-user']]);
+});
+test('recovery hashes fail closed for wrong type, duplicate or invalid credentials, and expired provider sessions', async () => {
+  let fixture=browser();
+  for(const query of ['?token_hash='+recoveryHash+'&type=email','?token_hash='+recoveryHash+'&type=recovery&code=mock','?token_hash=short&type=recovery','?token_hash='+recoveryHash+'&type=recovery&type=email']){
+    assert.equal((await fixture.start(query)).mode,'invalid');
+  }
+  assert.equal(fixture.log.some(([name])=>name==='verifyOtp'),false);
+  for(const options of [{otpError:{status:400}},{expired:true}]){
+    fixture=browser(options);
+    const flow=await fixture.start('?token_hash='+recoveryHash+'&type=recovery');
+    assert.equal((await flow.confirm()).mode,'invalid');
+    assert.equal(fixture.log.some(([name])=>name==='update'),false);
+  }
 });
