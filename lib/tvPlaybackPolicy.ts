@@ -36,3 +36,14 @@ export function verifiedTVObjectMetadata(raw:unknown,declaredSize:number,declare
   if(!Number.isSafeInteger(size)||size<=0||size!==declaredSize||size>maxBytes||mime!==declaredMime)return null;
   return {size,mime};
 }
+
+/** Select the newest eligible scheduled start, not the newest database publication. */
+export function selectCurrentProgram<T extends {id:string;scheduledAt:string|null;publishedAt:string|null;mediaUrl:string|null}>(programs:T[],type:'live'|'scheduled'|'on_demand',now:number):T|null{
+  const eligible=programs.filter(p=>Boolean(p.mediaUrl)&&programDue(p.scheduledAt,now)&&(type!=='scheduled'||p.scheduledAt!==null));
+  const time=(p:T)=>{const t=Date.parse((type==='scheduled'?p.scheduledAt:p.publishedAt)??'');return Number.isFinite(t)?t:0;};
+  return eligible.sort((a,b)=>time(b)-time(a)||a.id.localeCompare(b.id))[0]??null;
+}
+export function scheduleState(scheduledAt:string|null,now:number){
+  if(!scheduledAt||!Number.isFinite(Date.parse(scheduledAt)))return 'unscheduled';
+  return Date.parse(scheduledAt)>now?'upcoming':'start-passed';
+}

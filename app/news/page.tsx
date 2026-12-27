@@ -1,233 +1,31 @@
-// app/news/page.tsx
-//
-// Enterprise-Grade Red Planet Autonomous Neural Broadcasting & Satellite Intelligence Network (RedPlanet.news)
-// Founders & Operations: Deblaq (Satellite Telemetry & Global Operations), Win (Visuals & Music Syndicate),
-// and Elias Vorn (Chief Broadcast Engineering Architect).
-// Fully optimized autonomous news wire featuring real-time space agency telemetry, multi-agent satellite relays,
-// frequency category filtering, manual wire syncing, secure uplink verification, and live streaming dispatch feeds.
-
 'use client';
-
-import { useState, useEffect } from 'react';
-
-interface NewsArticle {
-  title: string;
-  summary: string;
-  url: string;
-  source: string;
-  publishedAt: string;
-  agentNode?: string;
-  signalQuality?: string;
-}
-
-const SATELLITE_AGENTS = [
-  { id: 'node-08', name: 'Mars Orbital Relay Node 08', status: 'NOT CONNECTED', anchor: 'Deblaq' },
-  { id: 'earth-hub', name: 'Earth Telemetry & Weather Hub', status: 'NOT CONNECTED', anchor: 'Neural AI' },
-  { id: 'win-syndicate', name: 'Win Cinematic Broadcast Syndicate', status: 'NOT VERIFIED', anchor: 'Win' },
-  { id: 'elias-core', name: 'Vorn Advanced Quantum Relay', status: 'NOT VERIFIED', anchor: 'Elias Vorn' }
-];
-
-export default function RedPlanetNewsPage() {
-  const [articles, setArticles] = useState<NewsArticle[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [activeCategory, setActiveCategory] = useState<'ALL' | 'MARS' | 'GLOBAL' | 'SYNDICATE'>('ALL');
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [activeAgent, setActiveAgent] = useState(SATELLITE_AGENTS[0] || { id: 'node-08', name: 'Mars Orbital Relay Node 08', status: 'ONLINE', anchor: 'Deblaq' });
-
-  const fetchNews = async () => {
-    setIsRefreshing(true);
-    try {
-      const res = await fetch('/api/news');
-      const data = await res.json();
-      if (data.articles && Array.isArray(data.articles)) {
-        const enriched = data.articles.map((item: any, idx: number) => {
-          const defaultAgentName = SATELLITE_AGENTS[0]?.name ?? 'Mars Orbital Relay Node 08';
-          const agent = SATELLITE_AGENTS[idx % SATELLITE_AGENTS.length];
-          return {
-            ...item,
-            summary: item.summary ?? item.description ?? 'Autonomous quantum satellite news telemetry feed.',
-            source: item.source?.name ?? item.source ?? 'Red Planet Wire',
-            agentNode: agent?.name ?? defaultAgentName,
-            signalQuality: `${(98 + (idx % 20) * 0.1).toFixed(1)}% [SECURE]`
-          };
-        });
-        setArticles(enriched);
-      }
-    } catch (err) {
-      console.error('Failed to load published news', err);
-      setArticles([]);
-    } finally {
-      setLoading(false);
-      setIsRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadInitialNews() {
-      try {
-        const res = await fetch('/api/news');
-        const data = await res.json();
-        if (!cancelled && data.articles && Array.isArray(data.articles)) {
-          const enriched = data.articles.map((item: any, idx: number) => {
-            const defaultAgentName = SATELLITE_AGENTS[0]?.name ?? 'Mars Orbital Relay Node 08';
-            const agent = SATELLITE_AGENTS[idx % SATELLITE_AGENTS.length];
-            return {
-              ...item,
-              summary: item.summary ?? item.description ?? 'Autonomous quantum satellite news telemetry feed.',
-              source: item.source?.name ?? item.source ?? 'Red Planet Wire',
-              agentNode: agent?.name ?? defaultAgentName,
-              signalQuality: `${(98 + (idx % 20) * 0.1).toFixed(1)}% [SECURE]`
-            };
-          });
-          setArticles(enriched);
-        }
-      } catch (err) {
-        console.error('Failed to load published news', err);
-        if (!cancelled) setArticles([]);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-
-    void loadInitialNews();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const filteredArticles = activeCategory === 'ALL'
-    ? articles
-    : activeCategory === 'MARS'
-      ? articles.filter(a => a.title.toLowerCase().includes('mars') || a.source.toLowerCase().includes('mars') || a.agentNode?.includes('Mars'))
-      : activeCategory === 'GLOBAL'
-        ? articles.filter(a => a.source.toLowerCase().includes('earth') || a.agentNode?.includes('Earth'))
-        : articles.filter(a => a.agentNode?.includes('Win') || a.source.toLowerCase().includes('syndicate'));
-
-  return (
-    <main className="flex-1 flex flex-col px-6 py-8 max-w-7xl mx-auto w-full min-h-screen space-y-8 font-mono">
-      
-      {/* Enterprise Header & Telemetry Control Deck */}
-      <div className="glass-panel p-6 rounded-3xl border border-white/15 bg-gradient-to-r from-deepSpace to-obsidian flex flex-col md:flex-row justify-between items-start md:items-center gap-4 shadow-xl">
-        <div className="space-y-1">
-          <div className="text-xs text-marsRed font-bold flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-marsRed animate-ping" />
-            REDPLANET.NEWS // AUTOMATED SATELLITE &amp; AGENT WIRE
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-black uppercase tracking-wider text-white">
-            Red Planet Newsroom
-          </h1>
-          <p className="text-xs text-neutral-400">
-            Engineered by Elias Vorn, Deblaq &amp; Win. Editorial articles approved for publication. External news feeds are not shown as live until a verified source is connected.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={fetchNews}
-            disabled={isRefreshing}
-            className="px-4 py-2 rounded-xl bg-obsidian border border-white/20 text-xs text-white uppercase font-bold hover:border-marsRed transition-all flex items-center gap-2 shadow-lg disabled:opacity-50"
-          >
-            <span className={isRefreshing ? 'animate-spin' : ''}>🔄</span> {isRefreshing ? 'Syncing Wire...' : 'Sync Satellite Wire'}
-          </button>
-        </div>
-      </div>
-
-      {/* Multi-Agent Satellite Relay Status Deck */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {SATELLITE_AGENTS.map((agent) => {
-          const isActive = activeAgent.id === agent.id;
-          return (
-            <div
-              key={agent.id}
-              onClick={() => setActiveAgent(agent)}
-              className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between gap-2 ${
-                isActive
-                  ? 'bg-marsRed/20 border-marsRed shadow-mars text-white'
-                  : 'glass-panel bg-obsidian/80 border-white/10 hover:border-white/30 text-neutral-400'
-              }`}
-            >
-              <div className="flex justify-between items-center text-[10px] uppercase font-mono">
-                <span className="text-neonCyan">Agent: {agent.anchor}</span>
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-              </div>
-              <div>
-                <div className="text-xs font-bold text-white uppercase font-sans">{agent.name}</div>
-                <div className="text-[10px] text-neutral-300 mt-1 font-mono">{agent.status}</div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Frequency Category Filter Navigation */}
-      <div className="flex items-center gap-2 bg-obsidian p-2 rounded-2xl border border-white/10 w-fit">
-        {(['ALL', 'MARS', 'GLOBAL', 'SYNDICATE'] as const).map((cat) => (
-          <button
-            key={cat}
-            type="button"
-            onClick={() => setActiveCategory(cat)}
-            className={`px-4 py-2 rounded-xl text-xs uppercase font-bold transition-all ${
-              activeCategory === cat
-                ? 'bg-marsRed text-white shadow-mars'
-                : 'text-neutral-400 hover:text-white'
-            }`}
-          >
-            {cat === 'ALL' ? 'All Wires' : cat === 'MARS' ? 'Mars Colony' : cat === 'GLOBAL' ? 'Global Space' : 'Music Syndicate'}
-          </button>
-        ))}
-      </div>
-
-      {/* Live Articles & Streaming Dispatches Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {loading ? (
-          <div className="col-span-2 text-center py-20 text-xs text-neutral-400 animate-pulse flex flex-col items-center justify-center space-y-3">
-            <span className="h-4 w-4 rounded-full border-2 border-marsRed border-t-transparent animate-spin" />
-            Establishing secure multi-agent quantum handshake with satellite relay nodes...
-          </div>
-        ) : filteredArticles.length === 0 ? (
-          <div className="col-span-2 text-center py-20 text-xs text-neutral-400">
-            No active dispatches found for this frequency channel. All relay nodes nominal.
-          </div>
-        ) : (
-          filteredArticles.map((article, idx) => (
-            <div key={idx} className="glass-panel p-6 rounded-3xl border border-white/15 space-y-4 bg-obsidian/80 hover:border-marsRed/50 transition-all flex flex-col justify-between shadow-2xl">
-              <div className="space-y-3">
-                <div className="flex justify-between items-center text-[10px] text-neonCyan uppercase font-mono">
-                  <span>🛰️ {article.source}</span>
-                  <span className="text-neutral-400">{new Date(article.publishedAt).toLocaleDateString()}</span>
-                </div>
-                <h2 className="text-sm font-bold text-white uppercase font-sans tracking-wide leading-snug">
-                  {article.title}
-                </h2>
-                <p className="text-xs text-neutral-300 leading-relaxed line-clamp-3">
-                  {article.summary}
-                </p>
-              </div>
-
-              <div className="pt-4 border-t border-white/10 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                <div className="flex flex-col text-[10px] font-mono text-neutral-400">
-                  <span className="text-emerald-400 flex items-center gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Relay: {article.agentNode || activeAgent.name}
-                  </span>
-                  <span>Signal: {article.signalQuality || '99.4% [SECURE]'}</span>
-                </div>
-                <a
-                  href={article.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-4 py-2 rounded-xl bg-marsRed text-xs text-white uppercase font-bold shadow-mars hover:bg-marsRed/80 transition-all w-full sm:w-auto text-center"
-                >
-                  Read Full Wire →
-                </a>
-              </div>
-            </div>
-          ))
-        )}
-      </div>
-    </main>
-  );
+import {useCallback,useEffect,useRef,useState} from 'react';
+import Link from 'next/link';
+import SpaceWire from '@/components/tv/SpaceWire';
+import {httpsLink} from '@/lib/rnnWire';
+type Article={id?:string;title:string;summary:string;url:string;source:string;publishedAt:string;category?:string};
+export default function RedPlanetNewsPage(){
+  const [articles,setArticles]=useState<Article[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[category,setCategory]=useState('all'),[query,setQuery]=useState('');
+  const request=useRef<AbortController|null>(null);
+  const refresh=useCallback(async()=>{
+    if(request.current)return;
+    const controller=new AbortController();request.current=controller;setLoading(true);setError('');
+    try{const response=await fetch('/api/news',{cache:'no-store',signal:controller.signal});if(!response.ok)throw Error();const data=await response.json();if(!Array.isArray(data.articles))throw Error();if(!controller.signal.aborted)setArticles(data.articles);}
+    catch{if(!controller.signal.aborted){setArticles([]);setError('Editorial catalogue is unavailable. Please retry.');}}
+    finally{if(request.current===controller){request.current=null;if(!controller.signal.aborted)setLoading(false);}}
+  },[]);
+  useEffect(()=>{void refresh();const timer=setInterval(()=>{if(!document.hidden)void refresh();},300_000);return()=>{clearInterval(timer);request.current?.abort();request.current=null;};},[refresh]);
+  const categories=[...new Set(articles.map(article=>article.category).filter((cat):cat is string=>typeof cat==='string'&&cat.length>0))];
+  const visible=articles.filter(article=>(category==='all'||article.category===category)&&[article.title,article.summary,article.source].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  return <main className="min-h-screen bg-[#0c0b12] px-5 py-9 text-white pb-24"><div className="mx-auto max-w-7xl space-y-7">
+    <header className="rounded-3xl border border-red-500/20 bg-[#161018] p-6 sm:p-9" style={{backgroundImage:'linear-gradient(90deg,rgba(12,8,15,.96),rgba(12,8,15,.68)),url(/red-planet-horizon.webp)',backgroundSize:'cover',backgroundPosition:'center'}}>
+      <p className="text-xs font-semibold uppercase tracking-widest text-red-300">Red Planet News Network</p><h1 className="mt-2 text-3xl sm:text-5xl font-black">RNN Newsroom</h1><p className="mt-3 max-w-xl text-sm text-neutral-300">Approved editorial stories, verified public agency sources and original Red Planet programming.</p>
+      <nav className="mt-5 flex flex-wrap gap-3"><Link href="/tv" className="rounded-lg bg-marsRed px-4 py-2 text-sm font-semibold">Watch Red Planet TV</Link><Link href="/tv/newsroom" className="rounded-lg border border-white/20 px-4 py-2 text-sm">Editorial desk</Link><a href="https://redplanet.tv" target="_blank" rel="noopener noreferrer" className="rounded-lg border border-white/20 px-4 py-2 text-sm">Original RNN site</a></nav>
+    </header>
+    <SpaceWire/>
+    <section className="space-y-4"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-bold">Published stories</h2><button type="button" disabled={loading} onClick={()=>void refresh()} className="rounded-lg border border-white/20 px-4 py-2 text-xs disabled:opacity-40">{loading?'Refreshing…':'Refresh stories'}</button></div>
+      <div className="flex flex-wrap gap-2"><input aria-label="Search news" value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search stories" className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 p-3 text-sm"/><select aria-label="Story category" value={category} onChange={event=>setCategory(event.target.value)} className="rounded-lg border border-white/15 bg-[#161018] p-3 text-sm"><option value="all">All categories</option>{categories.map(cat=><option key={cat} value={cat}>{cat.replaceAll('_',' ')}</option>)}</select></div>
+      {error?<p role="alert" className="text-sm text-amber-200">{error}</p>:loading&&articles.length===0?<p className="text-sm text-neutral-400">Loading editorial stories…</p>:visible.length===0?<p className="rounded-xl border border-white/10 p-5 text-sm text-neutral-400">{articles.length?'No stories match your search.':'No approved editorial stories have been published yet.'}</p>:<div className="grid gap-4 md:grid-cols-2">{visible.map((item,index)=>{const link=httpsLink(item.url);return <article key={item.id||item.url+'-'+index} className="rounded-2xl border border-white/10 bg-[#14121a] p-5 space-y-3"><p className="text-xs text-cyan-200">{item.source} · {item.category||'Editorial'}</p><h3 className="text-lg font-semibold">{item.title}</h3><p className="text-sm text-neutral-300">{item.summary}</p>{item.publishedAt&&Number.isFinite(Date.parse(item.publishedAt))&&<time dateTime={item.publishedAt} className="block text-xs text-neutral-400">{new Date(item.publishedAt).toLocaleDateString('en-KE',{timeZone:'Africa/Nairobi'})}</time>}{link&&<a href={link} target="_blank" rel="noopener noreferrer" className="inline-flex text-sm text-cyan-200 underline">Read source</a>}</article>;})}</div>}
+    </section>
+  </div></main>;
 }

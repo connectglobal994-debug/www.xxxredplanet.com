@@ -23,6 +23,7 @@ export async function GET() {
     );
     return NextResponse.json({
       articles: rows.map((row) => ({
+        id: row.id,
         title: row.title,
         summary: row.summary,
         url: row.url,
