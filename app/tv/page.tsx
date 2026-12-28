@@ -1,10 +1,3 @@
-// app/tv/page.tsx
-//
-// Enterprise-Grade Red Planet RedPlanet.tv Quantum Visualizer & Broadcast Network
-// Red Planet portal TV player and editorial feed.
-// Uses published TV channels/articles and the same approved Music catalogue as /music.
-// Community chat remains visibly disabled until its own authenticated moderation backend exists.
-
 'use client';
 
 import { useState, useEffect } from 'react';
@@ -12,7 +5,9 @@ import Link from 'next/link';
 import type { Track } from '@/lib/tracks';
 import MusicAssistant from '@/components/MusicAssistant';
 import { usePlayer } from '@/context/PlayerContext';
-import RNNBroadcastHeader from '@/components/tv/RNNBroadcastHeader';
+import RNNBroadcastHeader, { MarsBroadcastCanvas } from '@/components/tv/RNNBroadcastHeader';
+import TVGuide from '@/components/tv/TVGuide';
+import { tvDate } from '@/lib/tvGuide';
 import TVVideoPlayer from '@/components/tv/TVVideoPlayer';
 
 interface BroadcastProgram {
@@ -29,7 +24,8 @@ interface BroadcastProgram {
 interface BroadcastChannel {
   id: string;
   title: string;
-  subtitle: string;
+  slug: string;
+  testStream: boolean;
   description: string | null;
   category: string;
   channelType: 'on_demand' | 'scheduled' | 'live';
@@ -50,222 +46,226 @@ interface TVArticle {
   publishedAt: string | null;
 }
 
-const DEFAULT_CHANNEL: BroadcastChannel = {
-  id: 'no-channel',
-  title: 'No published channel available',
-  subtitle: 'A producer must publish a channel to start broadcasting.',
-  description: null,
-  category: 'general',
-  channelType: 'on_demand',
-  videoUrl: null,
-  posterUrl: null,
-  currentProgram: null,
-  programs: [],
+type LoadState = 'loading' | 'ready' | 'unavailable';
+type Catalogue = { channels: BroadcastChannel[]; articles: TVArticle[]; unavailable: string[] };
+const EMPTY: Catalogue = { channels: [], articles: [], unavailable: [] };
+const statusText = {
+  waiting: 'Loading video', ready: 'Ready to play', playing: 'Playing', paused: 'Paused',
+  buffering: 'Buffering', ended: 'Ended', error: 'Playback failed',
 };
 
 export default function RedPlanetTVPage() {
-  const { playTrack, setPlaylist } = usePlayer();
+  const { playSelection } = usePlayer();
   const [tracks, setTracks] = useState<Track[]>([]);
-  const [musicState, setMusicState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
-  const [mounted, setMounted] = useState(false);
-  
-  const [channels, setChannels] = useState<BroadcastChannel[]>([]);
-  const [articles, setArticles] = useState<TVArticle[]>([]);
-  const [tvStatus, setTVStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
-  const [activeChannel, setActiveChannel] = useState<BroadcastChannel>(DEFAULT_CHANNEL);
-  const [playback,setPlayback]=useState<'waiting'|'playing'|'paused'|'error'>('waiting');
-  const [showLyricsModal, setShowLyricsModal] = useState(false);
-  const [channelQuery,setChannelQuery]=useState("");
-  const filteredChannels=channels.filter(c=>(c.title+" "+c.category+" "+(c.currentProgram?.title||"")).toLowerCase().includes(channelQuery.trim().toLowerCase()));
-  const scheduledPrograms = channels
-    .flatMap((channel) => channel.programs.map((program) => ({ ...program, channelTitle: channel.title })))
-    .filter((program) => Boolean(program.scheduledAt))
-    .sort((a, b) => new Date(a.scheduledAt ?? 0).getTime() - new Date(b.scheduledAt ?? 0).getTime());
+  const [musicState, setMusicState] = useState<LoadState>('loading');
+  const [catalogue, setCatalogue] = useState<Catalogue>(EMPTY);
+  const [tvStatus, setTVStatus] = useState<LoadState>('loading');
+  const [selected, setSelected] = useState<string | null>(null);
+  const [selectedProgram, setSelectedProgram] = useState<string | null>(null);
+  const [playback, setPlayback] = useState<keyof typeof statusText>('waiting');
+  const [query, setQuery] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const { channels, articles, unavailable } = catalogue;
+  const channel = channels.find(item => item.id === selected) ?? channels.find(item => item.videoUrl) ?? channels[0];
+  const live = channel?.channelType === 'live';
+  const episodes = live ? [] : (channel?.programs ?? []).filter(item => item.mediaUrl && item.programType !== 'live_event');
+  const program = episodes.find(item => item.id === selectedProgram) ?? channel?.currentProgram;
+  const source = live ? channel.videoUrl : program?.mediaUrl;
+  const search = query.trim().toLowerCase();
+  const filtered = channels.filter(item =>
+    [item.title, item.category, ...item.programs.map(p => p.title)].some(text => text.toLowerCase().includes(search))
+  );
+  const scheduled = channels.flatMap(item => item.programs
+    .filter(p => tvDate(p.scheduledAt))
+    .map(p => ({ ...p, channelTitle: item.title })))
+    .sort((a, b) => Date.parse(a.scheduledAt!) - Date.parse(b.scheduledAt!));
 
   useEffect(() => {
-    setMounted(true);
-    fetch('/api/tracks', { cache: 'no-store' })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || 'Published music catalogue unavailable.');
-        const publishedTracks = Array.isArray(data.tracks) ? data.tracks as Track[] : [];
-        setTracks(publishedTracks);
-        setPlaylist(publishedTracks);
-        setMusicState('ready');
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+    fetch('/api/tracks', { cache: 'no-store', signal })
+      .then(async response => {
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (!Array.isArray(data.tracks)) throw new Error();
+        if (!controller.signal.aborted) {
+          setTracks(data.tracks);
+          setMusicState('ready');
+        }
       })
-      .catch(() => {
-        setTracks([]);
-        setPlaylist([]);
-        setMusicState('unavailable');
-      });
+      .catch(() => { if (!controller.signal.aborted) setMusicState('unavailable'); });
+    return () => controller.abort();
+  }, []);
 
-    fetch('/api/tv', { cache: 'no-store' })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.message || 'TV catalogue is unavailable.');
-        const publishedChannels = Array.isArray(data.channels) ? data.channels as BroadcastChannel[] : [];
-        setChannels(publishedChannels);
-        setArticles(Array.isArray(data.articles) ? data.articles as TVArticle[] : []);
-        setActiveChannel(previous=>publishedChannels.find(c=>c.id===previous.id)??publishedChannels[0]??DEFAULT_CHANNEL);
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
+    fetch('/api/tv', { cache: 'no-store', signal })
+      .then(async response => {
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (data.status !== 'ok' || !Array.isArray(data.channels) || !Array.isArray(data.articles)) throw new Error();
+        if (controller.signal.aborted) return;
+        setCatalogue({ channels: data.channels, articles: data.articles, unavailable: data.unavailable ?? [] });
         setTVStatus('ready');
       })
       .catch(() => {
-        setChannels([]);
-        setArticles([]);
-        setActiveChannel(DEFAULT_CHANNEL);
+        if (controller.signal.aborted) return;
+        setCatalogue(EMPTY);
         setTVStatus('unavailable');
       });
-  }, [setPlaylist]);
+    return () => controller.abort();
+  }, [attempt]);
 
-  if (!mounted) {
-    return <main className="flex-1 bg-deepSpace min-h-screen" />;
+  function refresh() {
+    setTVStatus('loading');
+    setPlayback('waiting');
+    setCatalogue(EMPTY);
+    setAttempt(value => value + 1);
   }
 
+  function selectChannel(id: string) {
+    if (channel?.id !== id) {
+      setPlayback('waiting');
+      setSelected(id);
+      setSelectedProgram(null);
+    }
+    document.getElementById('player')?.focus({ preventScroll: true });
+    document.getElementById('player')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  const offline = tvStatus === 'loading' ? 'Loading channels…'
+    : tvStatus === 'unavailable' ? 'Channel catalogue unavailable'
+    : !channel ? 'No channels published yet'
+    : live ? 'Off air' : 'No video available';
+  const newsIssue = unavailable.some(key => key === 'news' || key === 'tvNews');
+  const mediaIssue = unavailable.some(key => key === 'media' || key === 'live');
+
   return (
-    <main className="flex-1 flex flex-col min-h-screen bg-deepSpace text-text-primary pb-32 font-mono">
-      
-      <RNNBroadcastHeader />
-      <div className="mx-auto w-full max-w-7xl px-6 pt-3 text-right"><button type="button" onClick={()=>window.location.reload()} className="mr-4 text-xs text-neutral-400 hover:text-white">Refresh catalogue</button><Link href="/admin/tv" className="text-xs text-neutral-400 hover:text-white">Producer studio</Link></div>
-
-      <div className="flex-1 flex flex-col max-w-7xl mx-auto w-full px-6 py-6 space-y-6">
-
-        {/* Main Video Theater & Chat Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          
-          {/* Left / Main Screen: Video Stream & Telemetry */}
-          <div className="lg:col-span-2 space-y-4">
-            <div className="relative aspect-video rounded-3xl overflow-hidden bg-black border border-white/20 shadow-2xl group flex items-center justify-center">
-              {activeChannel.videoUrl ? (
-                <TVVideoPlayer key={activeChannel.videoUrl} source={activeChannel.videoUrl} poster={activeChannel.posterUrl??undefined} live={activeChannel.channelType==='live'} onStatus={setPlayback}/>
-              ) : (
-                <div className="absolute inset-0 bg-gradient-to-br from-obsidian via-deepSpace to-marsRed/20 flex flex-col items-center justify-center space-y-3">
-                  <span className="text-4xl">🛰️</span>
-                  <span className="text-xs uppercase tracking-widest text-neutral-400">Waiting for an approved video stream...</span>
+    <main className="min-h-screen bg-deepSpace pb-32 font-sans text-white">
+      <div className="mx-auto w-full max-w-7xl space-y-7 px-4 py-6 sm:px-7">
+        <RNNBroadcastHeader />
+        <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
+          <div className="min-w-0 space-y-5">
+            <section id="player" tabIndex={-1} aria-label="TV player" className="scroll-mt-24 outline-offset-4">
+              <div className="relative isolate flex aspect-video w-full items-center overflow-hidden rounded-2xl border border-white/10 bg-black">
+                {channel && source ? (
+                  <TVVideoPlayer key={program?.id ?? channel.id} source={source} poster={program?.posterUrl ?? undefined}
+                    title={program?.title || channel.title} live={live} onStatus={setPlayback} />
+                ) : (
+                  <>
+                    <MarsBroadcastCanvas />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/20" />
+                    <div className="absolute inset-x-0 bottom-0 p-5 sm:p-8">
+                      <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#ffac92]">Red Planet TV</p>
+                      <h2 className="mt-1 text-xl font-semibold sm:text-3xl" role="status">{offline}</h2>
+                      {tvStatus === 'ready' && <p className="mt-2 text-xs text-neutral-300">Explore the proposed schedule or read the latest stories.</p>}
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <div role="status" className="text-sm text-neutral-300">
+                  {source && <span className="font-semibold text-[#ffac92]">
+                    {channel?.testStream ? 'Test stream' : live ? 'Mux stream' : 'On demand'} · {statusText[playback]}
+                  </span>}
+                  {!source && (tvStatus === 'unavailable' ? 'Please retry the connection.' : 'RNN · Nairobi')}
+                </div>
+                <button type="button" onClick={refresh} disabled={tvStatus === 'loading'}
+                  className="rounded-lg border border-white/20 px-3 py-2 text-xs hover:border-white disabled:opacity-50">
+                  {playback === 'error' || tvStatus === 'unavailable' ? 'Try again' : 'Refresh catalogue'}
+                </button>
+              </div>
+              {playback === 'error' && <p role="alert" className="mt-3 text-sm text-amber-200">The video could not play. Try again to request a fresh source, or select another channel.</p>}
+              {mediaIssue && <p role="status" className="mt-3 text-sm text-amber-200">Some media sources could not be verified. Refresh the catalogue to retry.</p>}
+              {channel && (
+                <div className="mt-4">
+                  <p className="text-xs text-neutral-400">{channel.title} · {channel.category}</p>
+                  <h2 className="mt-1 text-xl font-semibold">{program?.title ?? 'No programme selected'}</h2>
+                  <p className="mt-1 text-sm leading-6 text-neutral-300">{program?.description || channel.description}</p>
+                  {episodes.length > 1 && (
+                    <label className="mt-4 block text-xs text-neutral-300">
+                      More from {channel.title}
+                      <select value={program?.id} className="mt-1 w-full rounded-lg border border-white/20 bg-[#101018] p-3 text-sm text-white"
+                        onChange={event => {
+                          setPlayback('waiting');
+                          setSelectedProgram(event.target.value);
+                        }}>
+                        {episodes.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+                      </select>
+                    </label>
+                  )}
                 </div>
               )}
+            </section>
 
-              {/* HUD Telemetry Overlay */}
-              <div className="absolute top-4 left-4 right-4 flex justify-between items-center pointer-events-none">
-                <div className="px-3 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-[10px] text-neonCyan flex items-center gap-2">
-                  <span className={`h-2 w-2 rounded-full ${playback==='playing' ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-500'}`} />
-                  {activeChannel.channelType.replace('_', ' ').toUpperCase()}
-                </div>
-                <div className="px-3 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-[10px] text-white">
-                  {activeChannel.category.toUpperCase()}
-                </div>
+            <section id="channels" className="scroll-mt-24 border-t border-white/15 pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-lg font-semibold">Published channels</h2>
+                {channels.length > 0 && <input aria-label="Search TV channels" type="search" value={query} onChange={event => setQuery(event.target.value)}
+                  placeholder="Channel or programme" className="max-w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-sm" />}
               </div>
-
-            </div>
-            {playback==='error' && activeChannel.videoUrl && <p role="alert" className="text-xs text-amber-200">Playback failed. Refresh the catalogue and try again. Your browser or the source may not support playback.</p>}
-              {/* Current programme status */}
-              <div className="flex w-full justify-between items-center bg-black/60 backdrop-blur-md p-3 rounded-2xl border border-white/10 opacity-90">
-                <div>
-                  <div className="text-xs font-bold text-white uppercase font-sans">{activeChannel.title}</div>
-                  <div className="text-[10px] text-neutral-400">{activeChannel.subtitle}</div>
-                </div>
-                <div className="px-3 py-1.5 rounded-xl text-[10px] uppercase font-bold border border-white/15 text-neutral-300">
-                  {!activeChannel.videoUrl?'No media source':playback==='playing'?'Playing':playback==='error'?'Playback unavailable':playback==='paused'?'Paused':'Ready to play'}
-                </div>
-              </div>
-
-            {/* Channel Selector Tray */}
-            <div className="flex flex-wrap items-center gap-3"><h2 className="font-semibold">Browse channels</h2><input aria-label="Search TV channels" value={channelQuery} onChange={e=>setChannelQuery(e.target.value)} placeholder="Search channel or programme" className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm"/></div>
-            <div id="channels" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {channels.length === 0 ? (
-                <div className="sm:col-span-2 lg:col-span-4 rounded-2xl border border-dashed border-white/15 p-6 text-center text-xs text-neutral-400">
-                  {tvStatus === 'loading'
-                    ? 'Connecting to the Red Planet TV catalogue…'
-                    : tvStatus === 'unavailable'
-                      ? 'TV catalogue unavailable. The server connection needs attention.'
-                      : 'No published TV channels yet. A TV producer must publish a channel and programme.'}
-                </div>
-              ) : filteredChannels.length===0 ? <p className="col-span-full text-sm text-neutral-400">No matching channels.</p> : filteredChannels.map((channel) => {
-                const isActive = activeChannel.id === channel.id;
-                return (
-                  <button
-                    key={channel.id}
-                    type="button"
-                    onClick={() => {setActiveChannel(channel);setPlayback('waiting');}}
-                    className={`p-4 rounded-2xl border transition-all text-left flex flex-col justify-between gap-2 ${
-                      isActive
-                        ? 'bg-marsRed/20 border-marsRed shadow-mars text-white'
-                        : 'glass-panel bg-obsidian/80 border-white/10 hover:border-white/30 text-neutral-400'
-                    }`}
-                  >
-                    <div className="flex justify-between items-center text-[10px] uppercase">
-                      <span className="text-neonCyan font-bold">{channel.channelType.replace('_', ' ').toUpperCase()}</span>
-                      <span className="text-[9px] text-emerald-400 font-bold">{channel.category}</span>
-                    </div>
-                    <div>
-                      <div className="text-xs font-bold text-white uppercase truncate font-sans">{channel.title}</div>
-                      <div className="text-[10px] text-neutral-300 truncate mt-0.5">{channel.currentProgram?.title ?? 'No published programme'}</div>
-                    </div>
+              {!channels.length && <p className="mt-3 text-sm text-neutral-400">
+                {tvStatus === 'ready' ? 'Approved channels will appear here when a producer publishes them.' : offline}
+              </p>}
+              {channels.length > 0 && !filtered.length && <button className="mt-3 text-sm underline" type="button" onClick={() => setQuery('')}>No matches. Clear search</button>}
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {filtered.map(item => (
+                  <button key={item.id} type="button" aria-pressed={item.id === channel?.id} onClick={() => selectChannel(item.id)}
+                    className="rounded-xl border border-white/15 p-4 text-left hover:border-white/50 aria-pressed:border-[#ff704f] aria-pressed:bg-[#ef6030]/10">
+                    <span className="block text-xs text-[#ffad94]">{!item.videoUrl ? 'Offline' : item.testStream ? 'Test stream' : item.channelType === 'live' ? 'Live stream' : 'Video available'}</span>
+                    <strong className="mt-1 block">{item.title}</strong>
+                    <span className="mt-1 block text-sm text-neutral-400">{item.currentProgram?.title ?? item.category}</span>
                   </button>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            </section>
           </div>
-
-          <aside className="rounded-3xl border border-white/10 bg-[#10131c] p-5 space-y-5">
-            <div><h2 className="text-xl font-semibold">Now showing</h2><p className="mt-2 text-sm text-neutral-300">{activeChannel.currentProgram?.title||'No published programme selected'}</p><p className="mt-2 text-sm text-neutral-400">{activeChannel.currentProgram?.description||activeChannel.description||'Explore the published channel catalogue.'}</p></div>
-            <div className="border-t border-white/10 pt-4"><h3 className="text-sm font-semibold">Explore RNN</h3><nav className="mt-3 space-y-2 text-sm"><a href="#channels" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Browse channels →</a><a href="#schedule" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Broadcast schedule →</a><Link href="/news" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Newsroom →</Link><Link href="/ai#math" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Study & math assistant →</Link><a href="#music-assistant" className="block rounded-xl border border-white/10 p-3 hover:border-neonCyan">Listen and draft a host intro →</a></nav></div>
-            <p className="text-xs text-neutral-500">Community chat requires a moderated messaging service and is not enabled.</p>
-          </aside>
-
+          <TVGuide channels={channels} onSelect={selectChannel} />
         </div>
 
+        {scheduled.length > 0 && (
+          <section className="border-t border-white/10 pt-6">
+            <h2 className="text-xl font-semibold">Published programme times</h2>
+            <ul className="mt-3 divide-y divide-white/10">
+              {scheduled.map(item => (
+                <li key={item.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm">
+                  <span>{item.title} · {item.channelTitle}</span>
+                  <time dateTime={item.scheduledAt ?? undefined} className="text-neutral-300">{tvDate(item.scheduledAt)}</time>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section id="news" className="scroll-mt-24 space-y-4 border-t border-white/10 pt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-xl font-semibold">Latest stories</h2>
+            <Link className="text-sm text-[#ffad94] hover:underline" href="/news">All news →</Link>
+          </div>
+          {(tvStatus === 'unavailable' || newsIssue) && <p role="status" className="text-sm text-amber-200">Some editorial feeds are unavailable.</p>}
+          {!articles.length && !newsIssue && tvStatus !== 'unavailable' &&
+            <p className="text-sm text-neutral-400">{tvStatus === 'loading' ? 'Loading stories…' : 'No stories published yet.'}</p>}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {articles.map(article => (
+              <article key={article.id} className="flex flex-col rounded-xl border border-white/10 bg-white/[0.03] p-5">
+                <p className="text-xs uppercase tracking-wide text-[#ffad94]">{article.category.replaceAll('_', ' ')}</p>
+                <h3 className="mt-2 text-lg font-semibold leading-snug">{article.title}</h3>
+                <p className="mb-4 mt-2 text-sm leading-6 text-neutral-300">{article.summary}</p>
+                <div className="mt-auto text-xs text-neutral-400">
+                  {tvDate(article.publishedAt) && <time className="mb-2 block" dateTime={article.publishedAt ?? undefined}>{tvDate(article.publishedAt)}</time>}
+                  {article.sourceUrl ? <a href={article.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">{article.source || 'Original source'} ↗</a>
+                    : article.source || 'Source not listed'}
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+
         <MusicAssistant location="tv" tracks={tracks} catalogueState={musicState} />
-
-        <section id="schedule" className="space-y-4 pt-6 border-t border-white/10">
-          <div className="flex items-center justify-between">
-            <h3 className="text-lg font-black uppercase tracking-wider text-white font-sans">Broadcast Schedule</h3>
-            <span className="text-[10px] uppercase text-neutral-500">Published programmes only</span>
-          </div>
-          {scheduledPrograms.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {scheduledPrograms.map((program) => (
-                <article key={program.id} className="glass-panel rounded-2xl border border-white/10 p-4">
-                  <div className="text-[10px] uppercase tracking-wide text-neonCyan">{program.channelTitle}</div>
-                  <h4 className="mt-2 text-sm font-bold text-white">{program.title}</h4>
-                  {program.description ? <p className="mt-2 text-xs leading-relaxed text-neutral-400">{program.description}</p> : null}
-                  <time className="mt-3 block text-[10px] text-[#d7b885]" dateTime={program.scheduledAt ?? undefined}>
-                    {program.scheduledAt ? new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(new Date(program.scheduledAt)) + ' UTC' : null}
-                  </time>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-neutral-400">No programmes have been scheduled for publication yet.</p>
-          )}
-        </section>
-
-        <section id="news" className="space-y-4 pt-6 border-t border-white/10">
-          <div className="flex items-center justify-between">
-            <h3 className="text-lg font-black uppercase tracking-wider text-white font-sans">Latest TV Stories</h3>
-            <span className="text-[10px] uppercase text-neutral-500">Published editorial</span>
-          </div>
-          {articles.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {articles.map((article) => (
-                <article key={article.id} className="glass-panel rounded-2xl border border-white/10 p-4">
-                  <div className="text-[10px] uppercase tracking-wide text-neonCyan">{article.category.replace('_', ' ')}</div>
-                  <h4 className="mt-2 text-sm font-bold text-white">{article.title}</h4>
-                  <p className="mt-2 text-xs leading-relaxed text-neutral-400">{article.summary}</p>
-                  {article.source ? <p className="mt-3 text-[10px] text-neutral-500">Source: {article.source}</p> : null}
-                </article>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-neutral-400">
-              {tvStatus === 'unavailable' ? 'Editorial feed is unavailable.' : 'No published TV stories yet.'}
-            </p>
-          )}
-        </section>
-
-        {/* Published music catalogue */}
         <div className="space-y-4 pt-6 border-t border-white/10">
           <div className="flex justify-between items-center">
-            <h3 className="text-lg font-black uppercase tracking-wider text-white font-sans">Published music</h3>
+            <h3 className="text-lg font-black uppercase tracking-wider text-white font-sans">Music catalogue</h3>
             <Link href="/music" className="text-xs text-marsRed hover:underline font-bold">Browse all music →</Link>
           </div>
 
@@ -279,8 +279,7 @@ export default function RedPlanetTVPage() {
               <button type="button" aria-label={'Play ' + track.title}
                 key={track.id}
                 onClick={() => {
-                  setPlaylist(tracks);
-                  playTrack(track);
+                  playSelection(tracks, track);
                 }}
                 className="glass-panel min-w-0 p-4 text-left rounded-2xl border border-white/10 hover:border-marsRed/50 transition-all cursor-pointer group"
               >
@@ -303,59 +302,18 @@ export default function RedPlanetTVPage() {
           )}
         </div>
 
-        <section id="about" className="space-y-3 border-t border-white/10 pt-6 pb-4">
-          <p className="text-[10px] font-bold uppercase tracking-[0.28em] text-marsRed">About the network</p>
-          <h3 className="text-xl font-black uppercase tracking-wide text-white font-sans">Red Planet News Network</h3>
-          <p className="max-w-3xl text-xs leading-relaxed text-neutral-400">
-            RNN is Red Planet's broadcast and editorial identity. This portal displays only channels, programmes and stories published through the authorised TV catalogue. Programme times, stories and media are supplied by the newsroom and TV publishing workflow rather than sample feeds.
+        <section id="about" className="scroll-mt-24 space-y-3 border-t border-white/10 pt-6">
+          <h2 className="text-xl font-semibold">Red Planet News Network</h2>
+          <p className="max-w-3xl text-sm leading-6 text-neutral-400">
+            RNN covers news, science, music and culture. The daily guide shows proposed airtimes. Published programmes and approved streams appear in the player.
           </p>
-          <a href="https://redplanet.tv" target="_blank" rel="noopener noreferrer" className="inline-flex text-xs font-bold text-[#ff9292] hover:text-white">Visit the RNN transmission site ↗</a>
+          <nav aria-label="RNN resources" className="flex flex-wrap gap-5 text-sm text-[#ffad94]">
+            <Link href="/admin/tv">Producer studio →</Link>
+            <Link href="/tv/newsroom">Staff newsroom →</Link>
+            <Link href="/ai#math">Study assistant →</Link>
+          </nav>
         </section>
-
       </div>
-
-      {/* Lyrics / Master Telemetry Modal */}
-      {showLyricsModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-          <div className="glass-panel max-w-2xl w-full p-8 rounded-3xl border border-white/20 space-y-6 relative bg-obsidian shadow-2xl">
-            <button
-              type="button"
-              onClick={() => setShowLyricsModal(false)}
-              className="absolute top-6 right-6 h-8 w-8 rounded-full bg-white/10 flex items-center justify-center text-white hover:bg-marsRed transition-colors text-xs font-bold"
-            >
-              ✕
-            </button>
-            <div className="space-y-2">
-              <span className="text-xs text-marsRed font-bold uppercase">RED PLANET SYNDICATE // MASTER LYRICS ARCHIVE</span>
-              <h2 className="text-2xl font-black text-white uppercase font-sans">The Vision &amp; Soundscape Thesis</h2>
-            </div>
-            <div className="space-y-4 text-xs text-neutral-300 leading-relaxed max-h-96 overflow-y-auto pr-2 font-mono">
-              <p>
-                <strong>EVERYTHING:</strong> Brazilian funk-influenced, hypnotic hook, built to lock the body before the mind catches up. Engineered by Win under JustSis LLC.
-              </p>
-              <p>
-                <strong>AM I REAL:</strong> The emotional centerpiece of the project — quieter, more exposed than the rest of the catalog. Cinematic ambient spatial frequencies.
-              </p>
-              <p>
-                <strong>SPEED VS. STILLNESS:</strong> Fast then frozen, on purpose — tempo used as a storytelling device rather than a constant. Industrial synthwave master.
-              </p>
-              <p>
-                <strong>MARS COLONIZATION ANTHEM (SOL 08):</strong> A cinematic, orchestral-leaning track built around the Red Planet migration theme running through the catalog.
-              </p>
-            </div>
-            <div className="pt-4 border-t border-white/10 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowLyricsModal(false)}
-                className="px-6 py-2.5 rounded-xl bg-marsRed text-white text-xs uppercase font-bold shadow-mars hover:bg-marsRed/80 transition-all"
-              >
-                Close Archive
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
     </main>
   );
 }

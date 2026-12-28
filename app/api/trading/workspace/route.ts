@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { tradingTargetReady } from '@/lib/tradingObserver';
 import { getAuthenticatedUserId } from '@/lib/supabaseUser';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '@/lib/supabaseAdmin';
 
@@ -27,7 +28,7 @@ function jsonError(message: string, status: number) {
 export async function GET(request: NextRequest) {
   const userId = await getAuthenticatedUserId(request);
   if (!userId || !UUID.test(userId)) return jsonError('Sign in to view your trading workspace.', 401);
-  if (!hasSupabaseAdminConfig()) return jsonError('Trading workspace storage is not configured.', 503);
+  if (!tradingTargetReady() || !hasSupabaseAdminConfig()) return jsonError('Trading workspace storage is not configured.', 503);
 
   try {
     const query = new URLSearchParams({ user_id: `eq.${userId}`, select: SELECT, limit: '1' });
@@ -37,8 +38,7 @@ export async function GET(request: NextRequest) {
       executionAvailable: false,
       message: 'This workspace manages demo risk preferences only. Broker connectivity and trade execution are not enabled by this endpoint.',
     }, { headers: { 'Cache-Control': 'no-store' } });
-  } catch (error) {
-    console.error('Trading workspace read failed:', error instanceof Error ? error.message : 'unknown error');
+  } catch {
     return jsonError('Could not load the trading workspace. Check the database configuration and migrations for this environment.', 503);
   }
 }
@@ -47,7 +47,7 @@ export async function PUT(request: NextRequest) {
   if (request.headers.get('sec-fetch-site')==='cross-site' || (request.headers.has('origin') && request.headers.get('origin')!==new URL(request.url).origin)) return jsonError('Cross-origin request rejected.',403);
   const userId = await getAuthenticatedUserId(request);
   if (!userId || !UUID.test(userId)) return jsonError('Sign in before changing trading preferences.', 401);
-  if (!hasSupabaseAdminConfig()) return jsonError('Trading workspace storage is not configured.', 503);
+  if (!tradingTargetReady() || !hasSupabaseAdminConfig()) return jsonError('Trading workspace storage is not configured.', 503);
 
   let body: Record<string, unknown>;
   try {
@@ -60,6 +60,9 @@ export async function PUT(request: NextRequest) {
     return jsonError('A valid JSON body is required.', 400);
   }
 
+  if (Object.keys(body).some(k=>!['riskPerTradePct','maxDailyLossPct','maxOpenPositions'].includes(k))) {
+    return jsonError('Only demo risk preferences are accepted.',400);
+  }
   const riskPerTrade = body.riskPerTradePct === undefined ? 0.5 : body.riskPerTradePct;
   const maxDailyLoss = body.maxDailyLossPct === undefined ? 2 : body.maxDailyLossPct;
   const maxOpenPositions = body.maxOpenPositions === undefined ? 3 : body.maxOpenPositions;
@@ -93,8 +96,7 @@ export async function PUT(request: NextRequest) {
       executionAvailable: false,
       message: 'Demo risk preferences saved. The bot remains disabled and no broker order can be placed from this endpoint.',
     }, { status: 200, headers: { 'Cache-Control': 'no-store' } });
-  } catch (error) {
-    console.error('Trading workspace update failed:', error instanceof Error ? error.message : 'unknown error');
+  } catch {
     return jsonError('Could not save trading preferences. Check the database configuration and migrations for this environment.', 503);
   }
 }
