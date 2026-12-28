@@ -1,35 +1,50 @@
 // Media and text upload limits are checked on both intent and finalization.
 export const MIB=1024*1024;
 export const STANDARD_AUDIO_BYTES=2*MIB;
-export const PRO_AUDIO_BYTES=10*MIB;
-export const PRO_VOICE_SECONDS=600;
+export const BASIC_AUDIO_BYTES=6*MIB;
+export const PRO_AUDIO_BYTES=20*MIB;
+export const MODEL_AUDIO_BYTES=12*MIB;
+export const BASIC_VOICE_SECONDS=360;
+export type UploadTier='free'|'basic'|'pro';
+export const PRO_VOICE_SECONDS=1200;
 export const STANDARD_VOICE_SECONDS=120;
 export const PHOTO_BYTES=2*MIB;
 export const PHOTO_EDGE=1600;
 
-const TYPES: Record<string,{extensions:string[];max:number}>={
-  'text/plain':{extensions:['txt'],max:10*1024*1024},
-  'text/markdown':{extensions:['md','markdown'],max:10*1024*1024},
-  'text/csv':{extensions:['csv'],max:10*1024*1024},
-  'application/json':{extensions:['json'],max:10*1024*1024},
-  'audio/webm':{extensions:['webm'],max:STANDARD_AUDIO_BYTES},
-  'audio/mp4':{extensions:['m4a','mp4'],max:STANDARD_AUDIO_BYTES},
-  'audio/mpeg':{extensions:['mp3'],max:STANDARD_AUDIO_BYTES},
-  'audio/wav':{extensions:['wav'],max:STANDARD_AUDIO_BYTES},
-  'video/mp4':{extensions:['mp4'],max:6*1024*1024},
-  'video/webm':{extensions:['webm'],max:6*1024*1024},
+const TYPES: Record<string,{extensions:string[]}>={
+  'text/plain':{extensions:['txt']},
+  'text/markdown':{extensions:['md','markdown']},
+  'text/csv':{extensions:['csv']},
+  'application/json':{extensions:['json']},
+  'audio/webm':{extensions:['webm']},
+  'audio/mp4':{extensions:['m4a','mp4']},
+  'audio/mpeg':{extensions:['mp3']},
+  'audio/wav':{extensions:['wav']},
+  'video/mp4':{extensions:['mp4']},
+  'video/webm':{extensions:['webm']},
 };
 export const AI_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function normalizedMime(value:unknown) {
   return typeof value==='string'?(value.split(';')[0]??'').trim().toLowerCase():'';
 }
 export function isMediaMime(value:string){return value.startsWith('audio/')||value.startsWith('video/');}
-export function requiresProAudio(mime:string,size:number){
-  return mime.startsWith('audio/')&&size>STANDARD_AUDIO_BYTES;
+export const FILE_LIMITS={
+  free:{audio:STANDARD_AUDIO_BYTES,voice:STANDARD_VOICE_SECONDS,text:10*MIB,excerpt:12000},
+  basic:{audio:BASIC_AUDIO_BYTES,voice:BASIC_VOICE_SECONDS,text:15*MIB,excerpt:24000},
+  pro:{audio:PRO_AUDIO_BYTES,voice:PRO_VOICE_SECONDS,text:20*MIB,excerpt:48000},
+} as const;
+export function requiredUploadTier(mime:string,size:number):UploadTier {
+  if(mime.startsWith('video/'))return 'free';
+  const field=mime.startsWith('audio/')?'audio':'text';
+  return size>FILE_LIMITS.basic[field]?'pro':size>FILE_LIMITS.free[field]?'basic':'free';
 }
-export function attachmentValid(name:string,mime:string,size:number,pro=false){
+export function requiresProAudio(mime:string,size:number){
+  return mime.startsWith('audio/')&&size>BASIC_AUDIO_BYTES;
+}
+export function attachmentValid(name:string,mime:string,size:number,plan:boolean|UploadTier=false){
+  const tier=plan===true||plan==='pro'?'pro':plan==='basic'?'basic':'free';
   const type=Object.hasOwn(TYPES,mime)?TYPES[mime]:undefined;
-  return !!type&&name.length>0&&name.length<=180&&!/[\\/\x00-\x1f]/.test(name)&&type.extensions.includes(name.split('.').pop()?.toLowerCase()??'')&&Number.isSafeInteger(size)&&size>0&&size<=(pro&&mime.startsWith('audio/')?PRO_AUDIO_BYTES:type.max);
+  return !!type&&name.length>0&&name.length<=180&&!/[\\/\x00-\x1f]/.test(name)&&type.extensions.includes(name.split('.').pop()?.toLowerCase()??'')&&Number.isSafeInteger(size)&&size>0&&size<=(mime.startsWith('audio/')?FILE_LIMITS[tier].audio:mime.startsWith('video/')?6*MIB:FILE_LIMITS[tier].text);
 }
 export function ownedAttachmentPath(path:string,user:string,conversation:string){
   const parts=path.split('/');

@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePlayer } from '@/context/PlayerContext';
 import { formatMusicTime } from '@/lib/musicLibrary';
 import styles from './MusicPlayer.module.css';
@@ -26,6 +27,9 @@ export default function MusicPlayer() {
         disabled={!duration} onChange={e => player.seekTo(Number(e.target.value))} />
       <div className={styles.bar}>
         <div className={styles.metadata}>
+          <span className={styles.sleeve} aria-hidden>
+            {currentTrack.coverUrl ? <Image unoptimized alt="" fill src={currentTrack.coverUrl} /> : 'RP'}
+          </span>
           <Link href={'/music#' + encodeURIComponent(currentTrack.id)} className={styles.track}>{currentTrack.title}</Link>
           <span className={styles.artist}>{currentTrack.artist}</span>
           <span className={styles.time}>{position}</span>

@@ -19,6 +19,10 @@ export type Track = {
   mediaType?: MediaType; // Explicitly toggle between audio player and RedPlanet.tv visualizer
   coverUrl?: string; // Optional album art / visual frame
   artist?: string;
+  albumId?: string;
+  releaseId?: string;
+  releaseType?: 'single' | 'ep' | 'album';
+  trackNumber?: number;
   album?: string; // Used by search and filtering APIs
   genre?: string;
   releaseDate?: string; // ISO format date for chronological sorting

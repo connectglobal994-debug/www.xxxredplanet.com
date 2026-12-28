@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import {PACKS} from '@/lib/studioOrder';
 import GrowthPlanner from '@/components/GrowthPlanner';
 
 const services = [
@@ -49,10 +50,11 @@ export default function GrowthPage() {
       <GrowthPlanner contact={whatsappNumber.replace(/\D/g,"")}/>
       <section className="space-y-5" id="services">
         <div><h2 className="text-2xl font-black uppercase">Bring a project to Red Planet</h2>
-        <p className="mt-2 max-w-3xl text-sm leading-6 text-neutral-400">Get a written scope and quote before committing to a campaign. Submitting music is free. Paid services are open for enquiries while checkout is being verified.</p></div>
+        <p className="mt-2 max-w-3xl text-sm leading-6 text-neutral-400">Get a written scope and quote before committing to a campaign. Music drafts are free. Studio submission fees are separate from membership and written feedback. Checkout is in test mode.</p></div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {[
-            ['Music feedback','$10 USD · one time','One written review of your track. No promises of placement, streams or promotion.','/music/submit','Submit a track'],
+            ['Music Studio','From $'+PACKS.single.cents/100+' USD','One single, one album or two albums. Each album can have up to '+PACKS.album.max+' songs. Publication requires editorial approval.','/music/submit','Compare submission fees'],
+            ['Music feedback','$10 USD · one time','Optional written feedback on one submitted track. No promises of placement, streams or promotion.','/music/submit','View track submissions'],
             ['Music campaigns','By quotation','Plan a release, define a listener audience and request a campaign budget.','/collaborations.html','Plan a release'],
             ['Brand growth','By quotation','Choose channels and brief the team on your campaign. Advertising spend is agreed separately.','#connection-planner','Build a brief'],
             ['Project partnerships','By quotation','Pitch your project, contributors and timeline.','/collaborations.html','Propose a collaboration'],

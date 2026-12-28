@@ -41,12 +41,12 @@ export function validatedMessages(value:unknown):ChatMessage[]|null {
   }
   return out.at(-1)?.role==='user'?out:null;
 }
-export function fitModelContext(messages:ChatMessage[],base:string,attachment:string,knowledge:string,limit:number) {
+export function fitModelContext(messages:ChatMessage[],base:string,attachment:string,knowledge:string,limit:number,excerptLimit=12000) {
   const last=messages.at(-1); if(!last||last.role!=='user')return null;
   let remaining=limit-base.length-last.content.length-64;
   if(remaining<0)return null;
   // Attached excerpts receive priority; never truncate the actual current question.
-  const fileContext=attachment.slice(0,Math.min(remaining,12000)); remaining-=fileContext.length;
+  const fileContext=attachment.slice(0,Math.min(remaining,excerptLimit)); remaining-=fileContext.length;
   const references=knowledge.slice(0,Math.min(remaining,12000)); remaining-=references.length;
   const history:ChatMessage[]=[last];
   for(let i=messages.length-2;i>=0;i--){

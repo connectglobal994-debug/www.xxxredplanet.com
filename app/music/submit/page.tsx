@@ -1,458 +1,246 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {PACKS,packs,type Pack} from '@/lib/studioOrder';
+import {musicExtension,musicMime,MUSIC_AUDIO_MAX,MUSIC_ARTWORK_MAX} from '@/lib/musicFormats';
 import MusicReviewCheckout from '@/components/billing/MusicReviewCheckout';
-import { musicExtension, musicMime, MUSIC_AUDIO_MAX, MUSIC_ARTWORK_MAX } from '@/lib/musicFormats';
+import styles from './studio.module.css';
 
-type Submission = {
-  id: string;
-  title: string;
-  submission_type: string;
-  status: string;
-  created_at: string;
-  submitted_at: string | null;
-  review_notes: string | null;
-};
+type Song={id:string;file:File;title:string};
+type Album={id:string;title:string;tracks:Song[];cover:File|null};
+type Draft={id:string;titles:string[];songs:number;pack:Pack;cents:number;status:string};
+type Entry={id:string;title:string;status:string;review_notes:string|null};
+type Library={artist:string|null;orders:Draft[];checkout:boolean};
+const money=(n:number)=>'$'+n/100;
+const newAlbum=():Album=>({id:crypto.randomUUID(),title:'',tracks:[],cover:null});
+const labels:Record<string,string>={draft:'Private draft',rehearsal:'Sent to test review · no charge',
+  checkout:'Test checkout open',pending:'Awaiting Stripe',test_paid:'Test payment verified · in review',
+  expired:'Checkout expired',refunded:'Test refund',failed:'Test payment failed',disputed:'Test payment disputed'};
 
-type UploadIntent = { objectPath: string; uploadUrl: string; contentType: string };
-
-export default function MusicSubmissionPage() {
-  const [sessionReady, setSessionReady] = useState(false);
-  const [authenticated, setAuthenticated] = useState(false);
-  const [artistName, setArtistName] = useState('');
-  const [title, setTitle] = useState('');
-  const [submissionType, setSubmissionType] = useState('single');
-  const [description, setDescription] = useState('');
-  const [genre, setGenre] = useState('');
-  const [releaseDate, setReleaseDate] = useState('');
-  const [audioFile, setAudioFile] = useState<File | null>(null);
-  const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
-  const [artworkFile, setArtworkFile] = useState<File | null>(null);
-  const [rightsDeclaration, setRightsDeclaration] = useState(false);
-  const [aiAssistanceDisclosed, setAiAssistanceDisclosed] = useState(false);
-  const [sampleDisclosure, setSampleDisclosure] = useState('');
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [listBusy, setListBusy] = useState(false);
-  const [listError, setListError] = useState('');
-  const busy = loading || listBusy || deletingId !== null;
-  const [status, setStatus] = useState('');
-  const [error, setError] = useState('');
-
-  const loadSubmissions = useCallback(async () => {
-    let response: Response;
-    try {
-      response = await fetch('/api/music/submissions', { cache: 'no-store' });
-    } catch {
-      throw new Error('Could not refresh your submissions list because the network connection failed.');
-    }
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || 'Could not load your artist submissions.');
-    setSubmissions(Array.isArray(data.submissions) ? data.submissions : []);
-  }, []);
-
-  const refreshList = useCallback(async () => {
-    setListBusy(true);
-    setListError('');
-    try { await loadSubmissions(); }
-    catch (cause) { setListError(cause instanceof Error ? cause.message : 'Could not load your submissions.'); }
-    finally { setListBusy(false); }
-  }, [loadSubmissions]);
-
-  useEffect(() => {
-    return () => {
-      if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
+async function request(path:string,body?:unknown,method='POST'){
+  const r=await fetch(path,{cache:'no-store',signal:AbortSignal.timeout(30000),...(body?{
+    method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+  const result=await r.json().catch(()=>null);
+  if(!r.ok||!result)throw Error(result?.error||'Could not confirm the request. Check your connection and refresh.');
+  return result;
+}
+function check(file:File,media:'audio'|'artwork'){
+  const type=musicMime(media,musicExtension(file.name),file.type);
+  if(!type)throw Error(file.name+' has an unsupported or mismatched file type.');
+  const max=media==='audio'?MUSIC_AUDIO_MAX:MUSIC_ARTWORK_MAX;
+  if(!file.size||file.size>max)throw Error(file.name+' must be between 1 byte and '+max/1048576+' MiB.');
+  return type;
+}
+function LocalPlayer({file}:{file:File}){
+  const ref=useRef<HTMLAudioElement>(null);
+  useEffect(()=>{
+    const audio=ref.current,url=URL.createObjectURL(file);
+    if(audio)audio.src=url;
+    return()=>URL.revokeObjectURL(url);
+  },[file]);
+  return <audio controls preload="none" aria-label={'Preview '+file.name} ref={ref}/>;
+}
+const endpoint='/api/music/orders',upload='/api/music/submissions/upload-url';
+export default function MusicSubmissionPage(){
+  const [state,setState]=useState<'loading'|'guest'|'ready'|'error'>('loading');
+  const [library,setLibrary]=useState<Library>({orders:[],artist:null,checkout:false});
+  const [history,setHistory]=useState<Entry[]>([]);
+  const [pack,setPack]=useState<Pack>('single');
+  const [albums,setAlbums]=useState<Album[]>([]);
+  const [busy,setBusy]=useState(false),[note,setNote]=useState(''),[error,setError]=useState('');
+  const [progress,setProgress]=useState(0);
+  const [frozen,setFrozen]=useState(false);
+  const active=useRef(false),form=useRef<HTMLFormElement>(null);
+  const retryDetails=useRef<FormData|null>(null);
+  const batch=useRef(''),completed=useRef(new Map<string,string>());
+  const message=useRef<HTMLDivElement>(null);
+  const refresh=useCallback(async()=>{
+    const session=await request('/api/account/session');
+    if(!session.authenticated){setLibrary({orders:[],artist:null,checkout:false});setHistory([]);setState('guest');return;}
+    const [orders,entries]=await Promise.all([request(endpoint),request('/api/music/submissions')]);
+    setLibrary(orders);setHistory(entries.submissions);setState('ready');
+  },[]);
+  useEffect(()=>{
+    const choose=()=>{
+      const key=window.location.hash.slice(1);
+      if(!active.current&&!batch.current&&packs.includes(key as Pack))setPack(key as Pack);
     };
-  }, [audioPreviewUrl]);
-
-  useEffect(() => {
-    let active = true;
-    fetch('/api/account/session', { cache: 'no-store' })
-      .then((response) => response.json())
-      .then(async (data) => {
-        if (!active) return;
-        const signedIn = data.authenticated === true;
-        setAuthenticated(signedIn);
-        setSessionReady(true);
-        if (signedIn) await refreshList();
-      })
-      .catch(() => {
-        if (!active) return;
-        setAuthenticated(false);
-        setSessionReady(true);
-      });
-    return () => { active = false; };
-  }, [refreshList]);
-
-  async function prepareUpload(submissionId: string, mediaType: 'audio' | 'artwork', file: File): Promise<UploadIntent> {
-    const contentType = musicMime(mediaType, musicExtension(file.name), file.type);
-    if (!contentType) throw new Error('The '+mediaType+' filename and file type do not match a supported format.');
-    let response: Response;
-    try {
-      response = await fetch('/api/music/submissions/upload-url', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          submissionId,
-          mediaType,
-          fileName: file.name,
-          contentType,
-          size: file.size,
-        }),
-      });
-    } catch {
-      throw new Error('Could not reach Red Planet while preparing the ' + mediaType + ' upload link. Your file has not been uploaded yet.');
-    }
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || 'Could not prepare the private ' + mediaType + ' upload.');
-    if (typeof data.objectPath !== 'string' || typeof data.uploadUrl !== 'string' || data.contentType !== contentType) {
-      throw new Error('Red Planet returned an incomplete ' + mediaType + ' upload link. No file was uploaded.');
-    }
-    return { objectPath: data.objectPath, uploadUrl: data.uploadUrl, contentType };
+    const start=async()=>{
+      setAlbums([newAlbum(),newAlbum()]);choose();
+      if(new URLSearchParams(location.search).has('studio'))setNote('Check the order status below. Stripe verifies payment separately.');
+      try{await refresh();}catch{setState('error');}
+    };
+    void start();
+    window.addEventListener('hashchange',choose);
+    return()=>window.removeEventListener('hashchange',choose);
+  },[refresh]);
+  const plan=PACKS[pack],selected=albums.slice(0,plan.albums);
+  const count=selected.reduce((n,a)=>n+a.tracks.length,0);
+  const change=(i:number,patch:Partial<Album>)=>setAlbums(prev=>prev.map((a,j)=>i===j?{...a,...patch}:a));
+  function pick(key:Pack){
+    if(frozen||busy)return;
+    if(key==='single'&&(albums[0]?.tracks.length??0)>1){setError('Remove extra songs before choosing Single.');return;}
+    setPack(key);setError('');
+    window.history.replaceState(null,'','#'+key);
   }
-
-  async function uploadToSignedUrl(intent: UploadIntent, file: File, mediaType: 'audio' | 'artwork') {
-    let response: Response;
-    try {
-      response = await fetch(intent.uploadUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': intent.contentType,
-          'x-upsert': 'false',
-          'cache-control': 'max-age=3600',
-        },
-        body: file,
+  function add(i:number,files:File[]){
+    const a=albums[i]!;
+    try{
+      if(a.tracks.length+files.length>plan.max)throw Error('This release allows '+plan.max+' song'+(plan.max>1?'s':'')+'.');
+      const seen=new Set(a.tracks.map(t=>t.file.name+'|'+t.file.size));
+      const songs=files.map(file=>{
+        check(file,'audio');
+        const key=file.name+'|'+file.size;
+        if(seen.has(key))throw Error('Already selected '+file.name);
+        seen.add(key);
+        return {id:crypto.randomUUID(),file,title:file.name.replace(/\.[^.]+$/,'').slice(0,160)};
       });
-    } catch {
-      throw new Error('Could not reach private Supabase storage while uploading ' + mediaType + '. Check the network/storage connection and retry. The submission record has not been saved.');
-    }
-    if (!response.ok) {
-      throw new Error('Private ' + mediaType + ' upload failed. Verify your file and try again.');
+      change(i,{tracks:[...a.tracks,...songs]});setError('');
+    }catch(e){report(e);}
+  }
+  function report(e:unknown){
+    setError(e instanceof Error?e.message:'Check your connection and try again.');
+    setNote('');
+    message.current?.scrollIntoView({block:'center'});
+  }
+  async function run(action:()=>Promise<void>){
+    if(active.current)return;
+    active.current=true;setBusy(true);setNote('');setError('');
+    try{await action();}catch(e){report(e);}finally{active.current=false;setBusy(false);}
+  }
+  async function transfer(id:string,mediaType:'audio'|'artwork',file:File){
+    const key=id+'/'+mediaType;
+    const cached=completed.current.get(key);
+    if(cached)return cached;
+    const contentType=check(file,mediaType);
+    const info=await request(upload,{submissionId:id,mediaType,fileName:file.name,size:file.size,contentType});
+    if(!info.uploadUrl||!info.objectPath||info.contentType!==contentType)throw Error('Storage could not prepare this file.');
+    const r=await fetch(info.uploadUrl,{method:'PUT',body:file,headers:{'Content-Type':contentType,'x-upsert':'false'},
+      signal:AbortSignal.timeout(300000)});
+    if(!r.ok)throw Error('Upload interrupted for '+file.name+'. Retry to continue with the remaining files.');
+    completed.current.set(key,info.objectPath);
+    return info.objectPath as string;
+  }
+  function clear(){
+    setAlbums([newAlbum(),newAlbum()]);form.current?.reset();completed.current.clear();
+    retryDetails.current=null;batch.current='';setFrozen(false);setProgress(0);
+  }
+  async function clean(paths:string[]){
+    for(let i=0;i<paths.length;i+=2){
+      const r=await request(upload,{objectPaths:paths.slice(i,i+2)},'DELETE');
+      if(!r.ok)throw Error('Some private files could not be cleared. Please check with Studio support.');
     }
   }
-
-  async function cleanupUploads(paths: string[]) {
-    if (!paths.length) return;
-    await fetch('/api/music/submissions/upload-url', {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ objectPaths: paths }),
-    }).catch(() => undefined);
-  }
-
-  async function saveSubmission(event: FormEvent<HTMLFormElement> | undefined, action: 'draft' | 'submit') {
-    event?.preventDefault();
-    if (!authenticated || busy) return;
-    setError('');
-    setStatus('');
-    if (artistName.trim().length < 2 || title.trim().length < 2) { setError('Enter an artist name and title of at least two characters each.'); return; }
-    if (!audioFile) { setError('Choose an audio master before saving.'); return; }
-    if (!musicMime('audio', musicExtension(audioFile.name), audioFile.type)) { setError('Audio filename and file type must match. Export as MP3, WAV, M4A, AAC, OGG, FLAC or WebM; if the browser cannot identify the format, re-export the file.'); return; }
-    if (audioFile.size <= 0 || audioFile.size > MUSIC_AUDIO_MAX) { setError('Audio files must be 50 MB or smaller.'); return; }
-    if (artworkFile && (!musicMime('artwork', musicExtension(artworkFile.name), artworkFile.type) || artworkFile.size <= 0 || artworkFile.size > MUSIC_ARTWORK_MAX)) {
-      setError('Artwork must be JPEG, PNG or WebP and 8 MB or smaller.');
-      return;
-    }
-    if (!rightsDeclaration) { setError('Confirm your rights to the audio, artwork and included samples before continuing.'); return; }
-
-    setLoading(true);
-    const submissionId = crypto.randomUUID();
-    const uploadedPaths: string[] = [];
-    let preserveUploadedFiles = false;
-    try {
-      setStatus('Preparing a secure audio upload link…');
-      const audioIntent = await prepareUpload(submissionId, 'audio', audioFile);
-      uploadedPaths.push(audioIntent.objectPath);
-      setStatus('Uploading audio to private storage…');
-      await uploadToSignedUrl(audioIntent, audioFile, 'audio');
-
-      let artworkPath: string | null = null;
-      if (artworkFile) {
-        setStatus('Preparing a secure artwork upload link…');
-        const artworkIntent = await prepareUpload(submissionId, 'artwork', artworkFile);
-        uploadedPaths.push(artworkIntent.objectPath);
-        setStatus('Uploading artwork to private storage…');
-        await uploadToSignedUrl(artworkIntent, artworkFile, 'artwork');
-        artworkPath = artworkIntent.objectPath;
+  async function save(){
+    const fields=retryDetails.current??new FormData(form.current!);
+    const val=(k:string)=>String(fields.get(k)??'').trim();
+    if(!fields.has('rights')||selected.some(a=>!a.tracks.length||a.tracks.some(t=>!t.title.trim())||(pack!=='single'&&!a.title.trim())))
+      throw Error('Check each title, select audio for each release and confirm your rights.');
+    if(val('artist').length<2)throw Error('Enter your artist name.');
+    retryDetails.current=fields;
+    batch.current ||= crypto.randomUUID();
+    setFrozen(true);setProgress(0);
+    const contents=[];
+    let n=0;
+    for(const a of selected){
+      const tracks=[];
+      for(const t of a.tracks){
+        setNote('Uploading '+(++n)+' of '+count+' · '+t.file.name);
+        const path=await transfer(t.id,'audio',t.file);
+        tracks.push({id:t.id,title:t.title,path});setProgress(n);
       }
-
-      setStatus(action === 'submit' ? 'Saving your submission for editorial review…' : 'Saving your private draft…');
-      let response: Response;
-      try {
-        response = await fetch('/api/music/submissions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          submissionId,
-          artistName,
-          title,
-          submissionType,
-          description,
-          genre,
-          releaseDate: releaseDate || null,
-          audioPath: audioIntent.objectPath,
-          artworkPath,
-          rightsDeclaration,
-          aiAssistanceDisclosed,
-          sampleDisclosure,
-          contributorCredits: [],
-          action,
-        }),
-        });
-      } catch {
-        // The server may have committed the record before the connection dropped.
-        // Preserve uploaded media so a refresh can confirm the saved submission.
-        preserveUploadedFiles = true;
-        throw new Error('The connection dropped while saving your submission. Your private audio is being preserved because the submission may already have been saved. Refresh your submissions before trying again.');
-      }
-      if (response.ok) preserveUploadedFiles = true;
-      const data = await response.json().catch(() => ({}));
-      if (data.preserveUploads || (response.status >= 500 && data.preserveUploads !== false)) preserveUploadedFiles = true;
-      if (!response.ok) throw new Error(data.error || 'Red Planet could not save your music submission. Refresh your list before trying again.');
-
-      const savedMessage = data.message || (action === 'submit' ? 'Submitted for review.' : 'Draft saved.');
-      setStatus(savedMessage);
-      setRightsDeclaration(false);
-      setAiAssistanceDisclosed(false);
-      setListError('');
-      setTitle('');
-      setDescription('');
-      setReleaseDate('');
-      setSampleDisclosure('');
-      setAudioFile(null);
-      setAudioPreviewUrl(null);
-      setArtworkFile(null);
-      const audioInput = document.getElementById('music-audio-file') as HTMLInputElement | null;
-      const artworkInput = document.getElementById('music-artwork-file') as HTMLInputElement | null;
-      if (audioInput) audioInput.value = '';
-      if (artworkInput) artworkInput.value = '';
-      try {
-        await loadSubmissions();
-      } catch {
-        setStatus(savedMessage + ' Your file and submission are saved, but the submissions list could not refresh. Refresh this page to see the saved record.');
-      }
-    } catch (cause) {
-      if (!preserveUploadedFiles) await cleanupUploads(uploadedPaths);
-      setError(cause instanceof Error ? cause.message : 'Music submission failed.');
-      setStatus('');
-    } finally {
-      setLoading(false);
+      if(a.cover)setNote('Uploading cover artwork…');
+      const art=a.cover?await transfer(a.tracks[0]!.id,'artwork',a.cover):null;
+      contents.push({id:a.id,title:a.title,tracks,art});
     }
+    setNote('Verifying all private files…');
+    const saved=await request(endpoint,{id:batch.current,pack,albums:contents,artist:val('artist'),genre:val('genre'),date:val('date'),
+      notes:val('notes'),disclosure:val('disclosure'),ai:fields.has('ai'),rights:true,downloads:pack!=='single'&&fields.has('downloads')});
+    if(saved.id!==batch.current||saved.cents!==plan.cents)throw Error('Refresh and check the saved order before continuing.');
+    clear();setNote('Draft saved. Choose Send to test review below to complete a submission without a charge.');
+    await refresh();
+    message.current?.scrollIntoView({block:'center'});
   }
-
-  async function submitDraft(submissionId: string) {
-    if (busy) return;
-    setListBusy(true);
-    setListError('');
-    setError('');
-    setStatus('');
-    try {
-      const response = await fetch('/api/music/submissions', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ submissionId }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || data.status !== 'submitted' || data.submissionId !== submissionId) {
-        throw new Error(data.error || 'Could not confirm submission. Refresh your list.');
-      }
-      setSubmissions(current => current.map(item => item.id === submissionId ? { ...item, status: 'submitted' } : item));
-      setStatus('Your draft was submitted for editorial review.');
-    } catch (cause) {
-      setListError(cause instanceof Error ? cause.message : 'Could not confirm submission. Refresh your list.');
-    } finally {
-      setListBusy(false);
+  async function order(id:string,action:'discard'|'checkout'|'rehearse'){
+    if(action==='checkout'){
+      const result=await request('/api/billing/stripe/studio',{id});
+      if(result.testMode!==true||new URL(result.url).origin!=='https://checkout.stripe.com')throw Error('Checkout unavailable.');
+      location.assign(result.url);return;
     }
+    if(action==='discard'&&!window.confirm('Discard this private draft and its uploaded files?'))return;
+    const r=await request(endpoint,{action,id});
+    await refresh();
+    if(action==='discard'){await clean(r.paths);setNote('Private draft removed.');}
+    else if(r.submitted)setNote('Sent to the test review desk. No charge. Your music is still private.');
   }
-
-  async function deleteSubmission(submissionId: string) {
-    if (busy) return;
-    const confirmed = window.confirm('Delete this unpublished music draft and its stored audio/artwork? This cannot be undone.');
-    if (!confirmed) return;
-    setDeletingId(submissionId);
-    setError('');
-    setStatus('');
-    try {
-      const response = await fetch('/api/music/submissions', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ submissionId }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Could not delete this music draft.');
-      setSubmissions((current) => current.filter((item) => item.id !== submissionId));
-      setStatus(data.message || 'Your private music draft was deleted.');
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not delete this music draft.');
-    } finally {
-      setDeletingId(null);
-    }
-  }
-
-  const inputClass = 'mt-2 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-3 text-sm text-white focus:border-neonCyan/60 focus:outline-none';
-  const labelClass = 'block text-xs text-neutral-400';
-
-  return (
-    <main className="min-h-screen bg-obsidian px-5 py-12 text-white">
-      <section className="mx-auto max-w-4xl">
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs uppercase tracking-[0.25em] text-neonCyan">Red Planet Music · Artist submissions</p>
-            <h1 className="mt-3 text-3xl font-semibold sm:text-4xl">Submit your music</h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-neutral-400">
-              Upload a private master for review. Nothing becomes public until an authorized editor approves and publishes the release.
-            </p>
-          </div>
-          <Link href="/music" className="rounded-xl border border-white/15 px-4 py-2 text-sm hover:bg-white/5">Back to Music</Link>
-        </div>
-
-        <section className="mb-5 grid gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:grid-cols-2">
-          <div>
-            <h2 className="font-semibold text-neonCyan">Music submission · Free</h2>
-            <p className="mt-2 text-sm leading-6 text-neutral-300">Save a private draft and send it for editorial consideration when you’re ready.</p>
-          </div>
-          <div>
-            <h2 className="font-semibold">Optional written feedback · $10 USD</h2>
-            <p className="mt-2 text-sm leading-6 text-neutral-300">One written review of one track, including applicable tax. Ask about availability after submitting. A review doesn’t guarantee promotion or release.</p>
-          </div>
-        </section>
-
-        {!sessionReady ? (
-          <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-sm text-neutral-400">Checking your secure account session…</div>
-        ) : !authenticated ? (
-          <div className="rounded-2xl border border-amber-400/20 bg-amber-400/5 p-6">
-            <h2 className="text-lg font-semibold">Sign in to submit music</h2>
-            <p className="mt-2 text-sm text-neutral-300">Your audio masters are stored privately and associated with your account.</p>
-            <Link href="/account" className="mt-4 inline-flex rounded-xl bg-marsRed px-5 py-3 text-sm font-semibold">Open account sign-in</Link>
-          </div>
-        ) : (
-          <>
-            <form className="grid gap-5 rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:p-7" onSubmit={(event) => void saveSubmission(event, 'submit')}>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className={labelClass}>Artist / project name
-                  <input required minLength={2} maxLength={120} value={artistName} onChange={(event) => setArtistName(event.target.value)} className={inputClass} placeholder="Your artist name"/>
-                </label>
-                <label className={labelClass}>Track / release title
-                  <input required minLength={2} maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} className={inputClass} placeholder="Release title"/>
-                </label>
-                <label className={labelClass}>Submission type
-                  <select value={submissionType} onChange={(event) => setSubmissionType(event.target.value)} className={inputClass}>
-                    <option value="single">Single</option><option value="ep">EP</option><option value="album">Album</option><option value="demo">Demo</option><option value="other">Other</option>
-                  </select>
-                </label>
-                <label className={labelClass}>Genre
-                  <input maxLength={100} value={genre} onChange={(event) => setGenre(event.target.value)} className={inputClass} placeholder="e.g. Afrobeat, alternative hip-hop"/>
-                </label>
-                <label className={labelClass}>Planned release date (optional)
-                  <input type="date" value={releaseDate} onChange={(event) => setReleaseDate(event.target.value)} className={inputClass}/>
-                </label>
-              </div>
-
-              <label className={labelClass}>Description / release notes
-                <textarea rows={4} maxLength={3000} value={description} onChange={(event) => setDescription(event.target.value)} className={inputClass} placeholder="Tell the review team about the release, credits or intended presentation."/>
-              </label>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className={labelClass}>Audio master · up to 50 MB
-                  <input id="music-audio-file" required type="file" accept=".mp3,.wav,.m4a,.mp4,.aac,.ogg,.flac,.webm,audio/*" onChange={(event) => {
-                    const file = event.target.files?.[0] ?? null;
-                    setAudioFile(file);
-                    setAudioPreviewUrl(file ? URL.createObjectURL(file) : null);
-                  }} className={inputClass}/>
-                  {audioFile && <span className="mt-1 block text-[11px] text-neutral-500">{audioFile.name} · {(audioFile.size / 1024 / 1024).toFixed(1)} MB</span>}
-                </label>
-                {audioPreviewUrl && (
-                  <div className="sm:col-span-2 rounded-xl border border-neonCyan/20 bg-black/20 p-4">
-                    <p className="mb-2 text-xs font-semibold text-neonCyan">Private local preview · not uploaded yet</p>
-                    <audio controls preload="metadata" src={audioPreviewUrl} className="w-full" aria-label="Preview selected audio master" />
-                    <p className="mt-2 text-[11px] text-neutral-500">Listen before submitting. The audio is stored in your private Red Planet account only after you choose Save private draft or Submit for review.</p>
-                  </div>
-                )}
-                <label className={labelClass}>Artwork · optional, up to 8 MB
-                  <input id="music-artwork-file" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" onChange={(event) => setArtworkFile(event.target.files?.[0] ?? null)} className={inputClass}/>
-                  {artworkFile && <span className="mt-1 block text-[11px] text-neutral-500">{artworkFile.name} · {(artworkFile.size / 1024 / 1024).toFixed(1)} MB</span>}
-                </label>
-              </div>
-
-              <label className={labelClass}>Sample / third-party material disclosure (if applicable)
-                <textarea rows={2} maxLength={1200} value={sampleDisclosure} onChange={(event) => setSampleDisclosure(event.target.value)} className={inputClass} placeholder="Identify samples or third-party material and their clearance status."/>
-              </label>
-
-              <div className="space-y-3 rounded-xl border border-white/10 p-4">
-                <label className="flex items-start gap-3 text-xs text-neutral-300">
-                  <input type="checkbox" checked={rightsDeclaration} onChange={(event) => setRightsDeclaration(event.target.checked)} className="mt-0.5"/>
-                  I own or have permission to submit this recording, artwork and any samples or third-party material.
-                </label>
-                <label className="flex items-start gap-3 text-xs text-neutral-300">
-                  <input type="checkbox" checked={aiAssistanceDisclosed} onChange={(event) => setAiAssistanceDisclosed(event.target.checked)} className="mt-0.5"/>
-                  AI tools were used in creating or materially editing this submission.
-                </label>
-              </div>
-
-              {error && <p role="alert" className="rounded-xl border border-red-500/20 bg-red-500/5 p-3 text-sm text-red-300">{error}</p>}
-              {status && <p role="status" className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 text-sm text-emerald-200">{status}</p>}
-
-              <div className="flex flex-wrap gap-3">
-                <button type="button" disabled={busy} onClick={() => void saveSubmission(undefined, 'draft')} className="rounded-xl border border-white/15 px-5 py-3 text-sm font-semibold disabled:opacity-50">
-                  Save private draft
-                </button>
-                <button type="submit" disabled={busy || !rightsDeclaration} className="rounded-xl bg-marsRed px-5 py-3 text-sm font-semibold disabled:opacity-50">
-                  {loading ? 'Uploading securely…' : 'Submit for review'}
-                </button>
-              </div>
-              <p className="text-[11px] leading-5 text-neutral-500">
-                Audio and artwork stay in private storage while under review. Publication here does not send files to Spotify, Apple Music or YouTube Music.
-              </p>
-            </form>
-
-            <section className="mt-10">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-xl font-semibold">Your submissions</h2>
-                <button type="button" disabled={busy} onClick={() => void refreshList()} className="text-sm text-neonCyan disabled:opacity-40">{listBusy ? 'Updating…' : 'Refresh list'}</button>
-              </div>
-              {listError && <p role="alert" className="mt-3 text-sm text-red-300">{listError}</p>}
-              <div className="mt-4 space-y-3">
-                {submissions.map((item) => (
-                  <article key={item.id} className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <h3 className="font-semibold">{item.title}</h3>
-                        <p className="mt-1 text-xs text-neutral-500">{item.submission_type.toUpperCase()} · {new Date(item.created_at).toLocaleDateString()}</p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full border border-white/15 px-3 py-1 text-[10px] uppercase tracking-wide">{item.status.replace('_', ' ')}</span>
-                        {item.status === 'draft' && (
-                          <button type="button" disabled={busy} onClick={() => void submitDraft(item.id)} className="rounded-lg bg-marsRed px-3 py-2 text-xs font-semibold disabled:opacity-40">
-                            Submit draft for free
-                          </button>
-                        )}
-                        {['draft', 'needs_changes', 'rejected', 'withdrawn'].includes(item.status) && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void deleteSubmission(item.id)}
-                            className="rounded-lg border border-red-500/30 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-red-300 hover:bg-red-500/10 disabled:opacity-40"
-                          >
-                            {deletingId === item.id ? 'Deleting…' : 'Delete draft'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    {item.status === 'submitted' && <MusicReviewCheckout submissionId={item.id} />}
-                    {item.review_notes && <p className="mt-3 text-xs text-neutral-400">Review note: {item.review_notes}</p>}
-                    {['submitted', 'approved', 'scheduled', 'published'].includes(item.status) && (
-                      <p className="mt-3 text-[11px] text-neutral-500">This item is in or past editorial review. Contact the Red Planet review team for withdrawal or takedown requests.</p>
-                    )}
-                  </article>
-                ))}
-                {!listError && !listBusy && submissions.length === 0 && <p className="text-sm text-neutral-500">No music submissions yet.</p>}
-              </div>
-            </section>
-          </>
-        )}
-      </section>
-    </main>
-  );
+  return <main className={styles.root}><div className={styles.inner}>
+    <nav><Link href="/music">← Music Studio</Link><Link href="/membership">Pricing</Link></nav>
+    <header><span>RED PLANET &nbsp; / &nbsp; ARTIST STUDIO</span><h1>Build your release<span>.</span></h1>
+    <p>Start with the masters. Arrange your track list, add cover art and send your music for editorial review.</p></header>
+    <div className={styles.choices}>{packs.map(k=><button type="button" key={k} aria-pressed={pack===k} disabled={busy||frozen} onClick={()=>pick(k)}>
+      <strong>{PACKS[k].label}</strong><b>{money(PACKS[k].cents)}</b><small>{PACKS[k].detail}</small>
+    </button>)}</div>
+    <p>USD per submission · Free private drafts · Separate from membership and optional $10 written feedback per track. Payment never guarantees publication.</p>
+    <div className={styles.info} ref={message}><strong>Preview studio · No real charges</strong>
+      <p>Use your development account. Test submissions stay in the development project.</p>
+      {note&&<p role="status">{note}</p>}{error&&<p role="alert">{error}</p>}
+      {busy&&frozen&&<progress value={progress} max={count||1}/>}
+    </div>
+    {state==='loading'?<p>Opening your studio…</p>:state==='guest'?<Link className={styles.cta} href="/account">Sign in to submit music →</Link>:
+    state==='error'?<p role="alert">Studio could not load. <button onClick={()=>void run(refresh)}>Try again</button></p>:<>
+    {library.orders.length>0&&<section><h2>Studio orders</h2>
+      {library.orders.map(o=><article key={o.id}><div><strong>{o.titles.join(' / ')}</strong>
+        <small>{o.songs} {o.songs===1?'song':'songs'} · {money(o.cents)} USD · {labels[o.status]??o.status}</small></div>
+        {o.status==='draft'&&<button disabled={busy} className={styles.cta} onClick={()=>void run(()=>order(o.id,'rehearse'))}>Send to test review</button>}
+        {['draft','checkout'].includes(o.status)&&library.checkout&&<button disabled={busy} onClick={()=>void run(()=>order(o.id,'checkout'))}>Stripe test · {money(o.cents)}</button>}
+        {o.status==='draft'&&<button disabled={busy} onClick={()=>void run(()=>order(o.id,'discard'))}>Discard</button>}
+      </article>)}</section>}
+    <form ref={form} onSubmit={e=>{e.preventDefault();void run(save);}}>
+      <fieldset disabled={busy||frozen}><legend>01 &nbsp; Release details</legend>
+      <div className={styles.grid}>
+        <label>Artist or project<input name="artist" required minLength={2} maxLength={120} defaultValue={library.artist??''} readOnly={!!library.artist}/></label>
+        <label>Genre<input name="genre" maxLength={100} placeholder="Afrobeats, R&B, alt-pop…"/></label>
+        <label>Preferred release date<input name="date" type="date"/></label>
+      </div>
+      </fieldset>
+      {selected.map((a,i)=><fieldset key={a.id} disabled={busy||frozen}><legend>0{i+2} &nbsp; {pack==='single'?'Single':'Album '+(i+1)}</legend>
+        {pack!=='single'&&<label>Album title<input required value={a.title} maxLength={160} onChange={e=>change(i,{title:e.target.value})}/></label>}
+        <div className={styles.grid}>
+        <label>Audio masters · {a.tracks.length} / {plan.max}<input type="file" multiple={plan.max>1} accept=".mp3,.wav,.m4a,.mp4,.aac,.ogg,.flac,.webm"
+        onChange={e=>{add(i,Array.from(e.target.files??[]));e.target.value='';}}/><small>MP3, WAV, FLAC, M4A, MP4 audio, AAC, OGG or WebM · 50 MiB per song</small></label>
+        <label>Cover artwork · optional<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{
+          const cover=e.target.files?.[0]??null;
+          try{if(cover)check(cover,'artwork');change(i,{cover});setError('');}
+          catch(ex){e.target.value='';change(i,{cover:null});report(ex);}
+        }}/><small>JPEG, PNG or WebP · 8 MiB</small></label></div>
+        {a.tracks.map((t,j)=><article key={t.id}><b>{String(j+1).padStart(2,'0')}</b>
+          <label>Song title<input required value={t.title} maxLength={160} onChange={e=>change(i,{tracks:a.tracks.map(x=>x===t?{...t,title:e.target.value}:x)})}/>
+          <small>{t.file.name} · {(t.file.size/1048576).toFixed(1)} MiB</small></label>
+          <LocalPlayer file={t.file}/>
+          {j>0&&<button type="button" onClick={()=>{const tracks=[...a.tracks];tracks.splice(j,1);tracks.splice(j-1,0,t);change(i,{tracks});}}>Move up</button>}
+          <button type="button" onClick={()=>change(i,{tracks:a.tracks.filter(x=>x!==t)})}>Remove</button>
+        </article>)}
+      </fieldset>)}
+      <fieldset disabled={busy||frozen}><legend>Credits &amp; rights</legend>
+      <label>Contributors and release notes<textarea name="notes" maxLength={3000} placeholder="Artist credits, producers and notes for the editor"/></label>
+      <label>Samples and permissions<textarea name="disclosure" maxLength={1200} placeholder="Identify any third-party material and its clearance status"/></label>
+      <label><input type="checkbox" name="rights" required/> I own or have permission to submit these recordings, samples and artwork.</label>
+      <label><input type="checkbox" name="ai"/> I used AI in the creation or editing of this release.</label>
+      {pack!=='single'&&<label><input type="checkbox" name="downloads"/> I’m interested in selling approved album downloads. Sales and royalties require separate terms.</label>}
+      </fieldset>
+      <footer><div><strong>{count} {count===1?'song':'songs'} · {money(plan.cents)} USD</strong><small>Free to save · Preview only</small></div>
+      <button disabled={busy} type="submit" className={styles.cta}>{busy&&frozen?'Saving '+progress+' / '+count:frozen?'Retry remaining files':'Save private draft'}</button>
+      {frozen&&!busy&&<button type="button" onClick={()=>void run(async()=>{await refresh();await clean(Array.from(completed.current.values()));clear();})}>Clear unsaved uploads</button>}</footer>
+    </form>
+    <section><h2>Editorial review</h2><button disabled={busy} onClick={()=>void run(refresh)}>Refresh status</button>
+      {!history.length&&<p>No submissions yet.</p>}
+      {history.map(h=><article key={h.id}><div><strong>{h.title}</strong><small>{h.status.replaceAll('_',' ')}</small>
+      {h.review_notes&&<p>{h.review_notes}</p>}</div>
+      {h.status==='submitted'&&<MusicReviewCheckout submissionId={h.id}/>}
+      {['draft','needs_changes','rejected','withdrawn'].includes(h.status)&&<button disabled={busy} onClick={()=>void run(async()=>{
+        if(window.confirm('Delete this unpublished item?')){await request('/api/music/submissions',{submissionId:h.id},'DELETE');await refresh();}
+      })}>Delete unpublished item</button>}</article>)}
+    </section></>}
+  </div></main>;
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import EvaluationDesk from '@/components/lab/EvaluationDesk';
 import Link from 'next/link';
 import {FormEvent,Suspense,useCallback,useEffect,useState} from 'react';
 import {useSearchParams} from 'next/navigation';
@@ -107,6 +108,7 @@ function AIKnowledgeAdminContent(){
       <div className="mt-6 flex flex-wrap gap-3"><Link href="/academy" className={secondary}>Open Academy</Link><Link href="/ai#academy" className={secondary}>Test learning assistant</Link></div>
     </header>
     {access!=='authorized'?<section className={card}><h2 className="text-xl font-bold">{access==='denied'?'Administrator sign-in required':access==='checking'?'Checking permissions':'Knowledge service unavailable'}</h2><p role="status" className="mt-3 text-sm text-neutral-400">{status}</p><div className="mt-4 flex flex-wrap gap-3"><Link href="/account?admin=1" className={secondary}>Sign in as administrator</Link><Link href="/account/recover" className={secondary}>Reset account password</Link>{access==='error'&&<button className={secondary} onClick={()=>void load()}>Retry</button>}</div></section>:<>
+      <EvaluationDesk review refreshLibrary={()=>{if(target==='knowledge')void load();}}/>
       <div className="flex flex-wrap gap-3"><button type="button" disabled={busy} aria-pressed={target==='knowledge'} onClick={()=>switchTarget('knowledge')} className={target==='knowledge'?'rounded-xl bg-marsRed px-5 py-3 text-sm font-bold':secondary}>AI knowledge library</button><button type="button" disabled={busy} aria-pressed={target==='academy'} onClick={()=>switchTarget('academy')} className={target==='academy'?'rounded-xl bg-marsRed px-5 py-3 text-sm font-bold':secondary}>Academy lessons</button></div>
       <section className="grid gap-5 lg:grid-cols-[1.05fr_0.95fr]">
         <form onSubmit={submit} className={card+' space-y-4'}><h2 className="text-xl font-bold">{target==='knowledge'?'Import knowledge document':'Add a learning resource'}</h2>

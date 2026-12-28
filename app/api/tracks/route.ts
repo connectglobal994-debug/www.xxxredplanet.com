@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { TRACKS, type Track } from '@/lib/tracks';
+import { isMusicUUID } from '@/lib/musicLibrary';
 import { getUploadedTracks } from '@/lib/trackStorage';
 import { databaseTargetAllowed } from '@/lib/deploymentDatabase.mjs';
 import { isPublicSupabaseKey } from '@/lib/publicSupabaseKey';
@@ -12,7 +13,7 @@ const MAX_LIMIT = 200;
 const CORS_ALLOWED_ORIGINS = new Set(['https://xxxredplanet.com', 'https://www.xxxredplanet.com']);
 
 type CatalogueRow = {
-  track_id: string; release_id: string; track_title: string; track_number: number;
+  album_id?: string | null; track_id: string; release_id: string; track_title: string; track_number: number;
   audio_delivery_path: string; artwork_delivery_path: string | null;
   duration_seconds: number | null; explicit_content: boolean; release_slug: string;
   release_title: string; release_type: 'single' | 'ep' | 'album';
@@ -83,6 +84,31 @@ function legacyEntries(tracks: Track[]): CatalogueEntry[] {
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
+  const project = process.env.SUPABASE_URL?.replace(/\/$/, '');
+  const key = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLIC_KEY || process.env.SUPABASE_ANON_KEY;
+  const configured = project && key && isPublicSupabaseKey(key) && databaseTargetAllowed(process.env, new URL(request.url).hostname);
+  // Resolve a fresh storage URL only when the element actually requests media.
+  // 307 keeps byte-range seeks at Storage. A queue can outlive a signing window.
+  if (searchParams.has('deliver')) {
+    const id = searchParams.get('deliver');
+    const asset = searchParams.get('asset');
+    if (!isMusicUUID(id) || (asset !== 'audio' && asset !== 'artwork')) return response(request, {error:'Invalid media request.'},400);
+    if (!configured || !key || !project) return response(request, {error:'Delivery unavailable.'},503);
+    try {
+      const field = asset === 'audio' ? 'audio_delivery_path' : 'artwork_delivery_path';
+      const found = await fetch(project+'/rest/v1/rp_public_music_catalogue?select='+field+'&track_id=eq.'+id+'&limit=1',
+        {headers:apiHeaders(key),cache:'no-store',signal:AbortSignal.timeout(7000)});
+      if (!found.ok) throw Error();
+      const path = (await found.json())?.[0]?.[field];
+      if (!path || typeof path !== 'string') return response(request, {error:'Media unavailable.'},404);
+      const signed = await signPublishedObject(project,key,path);
+      if (!signed) throw Error();
+      return new NextResponse(null,{status:307,headers:{Location:signed,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
+    } catch {return response(request,{error:'Could not prepare playback. Please retry.'},503);}
+  }
+  const album = searchParams.get('album');
+  const id = searchParams.get('id');
+  if ((album !== null && !isMusicUUID(album)) || (id !== null && !isMusicUUID(id))) return response(request,{error:'Invalid selection.'},400);
   const query = (searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 120);
   const artistFilter = (searchParams.get('artist') ?? '').trim().toLowerCase().slice(0, 120);
   const sort = searchParams.get('sort') ?? 'newest';
@@ -99,73 +125,77 @@ export async function GET(request: NextRequest) {
   const uploadedIds = new Set(uploaded.map((track) => track.id));
   const legacy = [...TRACKS.filter((track) => !uploadedIds.has(track.id)), ...uploaded];
 
-  const baseUrl = process.env.SUPABASE_URL?.replace(/\/$/, '');
-  const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLIC_KEY || process.env.SUPABASE_ANON_KEY;
+  const legacyFiltered = (album || id ? [] : legacyEntries(legacy)).filter(item =>
+    (!artistFilter || item.artist.toLowerCase()===artistFilter) && (!query ||
+    [item.artist,item.title,item.album,item.genre,item.description].some(v=>v.toLowerCase().includes(query))));
+  // Fetch just the merged page plus the bounded legacy prefix so older releases
+  // are reachable without signing or reading the entire catalogue.
+  const start = Math.max(0, offset-legacyFiltered.length);
+  let count = 0;
+  let cataloguePartial = false;
   let rows: CatalogueRow[] = [];
-  if (baseUrl && publishableKey && isPublicSupabaseKey(publishableKey) && databaseTargetAllowed(process.env, new URL(request.url).hostname)) {
+  if (configured && project && key) {
     try {
-      const columns = [
-        'track_id','release_id','track_title','track_number','audio_delivery_path',
-        'artwork_delivery_path','duration_seconds','explicit_content','release_slug',
-        'release_title','release_type','release_date','published_at','artist_name','genre','description',
-      ].join(',');
-      const res = await fetch(baseUrl + '/rest/v1/rp_public_music_catalogue?select=' + columns
-        + '&order=published_at.desc.nullslast&limit=500',
-        { headers: apiHeaders(publishableKey), cache: 'no-store', signal: AbortSignal.timeout(10000) });
-      if (res.ok) { const data = await res.json(); if (Array.isArray(data)) rows = data; }
-      else console.warn('Supabase published music catalogue returned:', res.status);
-    } catch (error) {
-      console.warn('Supabase published music catalogue unavailable:', error instanceof Error ? error.message : 'unknown error');
-    }
+      const order = sort==='title'?'track_title.asc':sort==='artist'?'artist_name.asc,track_title.asc':
+        'release_date.desc.nullslast,published_at.desc.nullslast';
+      const params = new URLSearchParams({select:'*',order:order+',track_id.asc',limit:String(limit+legacyFiltered.length),offset:String(start)});
+      if (album) params.set('or','(album_id.eq.'+album+',release_id.eq.'+album+')');
+      if (id) params.set('track_id','eq.'+id);
+      if (artistFilter) params.set('artist_name','ilike.'+artistFilter.replace(/[\\%_*]/g,' '));
+      if (query && !album) {
+        const term = query.replace(/[^\p{L}\p{N} '-]/gu,' ').trim();
+        if (term) params.set('or','('+['track_title','artist_name','genre','release_title','description'].map(k=>k+'.ilike.*'+term+'*').join(',')+')');
+      }
+      const res = await fetch(project + '/rest/v1/rp_public_music_catalogue?' + params,
+        {headers:{...apiHeaders(key),Prefer:'count=exact'},cache:'no-store',signal:AbortSignal.timeout(10000)});
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      if (!Array.isArray(data)) throw Error();
+      rows = data;
+      count = Number.parseInt(res.headers.get('content-range')?.split('/')[1]??'',10);
+      if (!Number.isSafeInteger(count)) count = start+rows.length;
+    } catch { cataloguePartial = true; }
   }
-
   // Keep existing Blob/repository releases visible while the Supabase catalogue is empty.
   // Supabase-published entries take precedence where the same track ID exists.
   const entries = new Map<string, CatalogueEntry>();
-  for (const entry of legacyEntries(legacy)) entries.set(entry.id, entry);
+  for (const entry of legacyFiltered) entries.set(entry.id, entry);
   for (const row of rows) entries.set(row.track_id, {
     id: row.track_id, title: row.track_title, artist: row.artist_name || 'Red Planet Artist',
     album: row.release_title, genre: row.genre ?? 'Unspecified', description: row.description ?? '',
     releaseDate: row.release_date ?? row.published_at ?? '', row,
   });
 
-  let filtered = [...entries.values()];
-  if (query) filtered = filtered.filter((item) => item.title.toLowerCase().includes(query)
-    || item.artist.toLowerCase().includes(query) || item.album.toLowerCase().includes(query)
-    || item.genre.toLowerCase().includes(query) || item.description.toLowerCase().includes(query));
-  if (artistFilter) filtered = filtered.filter((item) => item.artist.toLowerCase() === artistFilter);
+  const filtered = [...entries.values()];
   filtered.sort((a, b) => {
+    // Preserve the database ordering of equal dates so successive pages agree.
     if (sort === 'artist') return a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title);
     if (sort === 'title') return a.title.localeCompare(b.title);
-    return b.releaseDate.localeCompare(a.releaseDate) || a.title.localeCompare(b.title);
+    return b.releaseDate.localeCompare(a.releaseDate);
   });
-
-  const total = filtered.length;
-  const pageEntries = filtered.slice(offset, offset + limit);
-  const tracks = (await Promise.all(pageEntries.map(async (entry) => {
+  const total = count + legacyFiltered.length;
+  const pageEntries = filtered.slice(offset-start,offset-start+limit);
+  const tracks = pageEntries.map(entry => {
     if (entry.legacyTrack) return entry.legacyTrack;
-    if (!baseUrl || !publishableKey || !entry.row) return null;
-    const [audioUrl, coverUrl] = await Promise.all([
-      signPublishedObject(baseUrl, publishableKey, entry.row.audio_delivery_path),
-      entry.row.artwork_delivery_path
-        ? signPublishedObject(baseUrl, publishableKey, entry.row.artwork_delivery_path)
-        : Promise.resolve(null),
-    ]);
-    if (!audioUrl) return null;
+    if (!entry.row || !isMusicUUID(entry.row.track_id)) return null;
+    const media = '/api/tracks?deliver='+entry.row.track_id+'&asset=';
+    const audioUrl = media+'audio';
+    const coverUrl = entry.row.artwork_delivery_path ? media+'artwork' : undefined;
     return {
       id: entry.row.track_id, title: entry.row.track_title, duration: durationLabel(entry.row.duration_seconds),
       description: entry.row.description ?? '', audioUrl, coverUrl: coverUrl ?? undefined,
       artist: entry.row.artist_name || 'Red Planet Artist', album: entry.row.release_title,
       genre: entry.row.genre ?? 'Unspecified', releaseDate: entry.row.release_date ?? entry.row.published_at ?? undefined,
       featured: false, streamingStandard: 'Red Planet published delivery', mediaType: 'audio' as const,
+      albumId:entry.row.album_id ?? undefined, releaseId:entry.row.release_id,
       explicitContent: entry.row.explicit_content, trackNumber: entry.row.track_number,
       releaseSlug: entry.row.release_slug, releaseType: entry.row.release_type,
     };
-  }))).filter((track): track is NonNullable<typeof track> => Boolean(track));
+  }).filter((track): track is NonNullable<typeof track> => Boolean(track));
 
   const storage = rows.length && legacy.length ? 'mixed' : rows.length ? 'supabase' : uploaded.length ? 'cloud' : 'bundle';
   return response(request, {
-    status: 'success', totalTracks: total, returned: tracks.length, limit, offset, tracks, storage,
+    status: 'success', cataloguePartial, totalTracks: total, returned: tracks.length, limit, offset, tracks, storage,
     message: tracks.length ? undefined : 'No playable releases are published yet.',
     timestamp: new Date().toISOString(),
   });
