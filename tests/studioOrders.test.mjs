@@ -93,3 +93,12 @@ test('mocked signed upload, private save, history and deliberate submission with
  assert.deepEqual(await (await studio.POST(req({id:m.id,action:'rehearse'}))).json(),{submitted:true,paid:false});
  assert.equal(submitted,true);
 });
+
+test('legacy billing links match the server price book',async ()=>{
+ const {readFileSync}=await import('node:fs');
+ const {PACKS}=await import('../lib/studioOrder.ts');
+ const page=readFileSync(new URL('../public/payments.html',import.meta.url),'utf8');
+ for(const [key,p] of Object.entries(PACKS)){
+   assert.ok(page.includes('href="/music/submit#'+key+'"><strong>'+p.label+' · $'+p.cents/100+'</strong>'));
+ }
+});

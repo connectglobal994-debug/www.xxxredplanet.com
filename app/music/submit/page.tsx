@@ -75,6 +75,12 @@ export default function MusicSubmissionPage(){
     window.addEventListener('hashchange',choose);
     return()=>window.removeEventListener('hashchange',choose);
   },[refresh]);
+  useEffect(()=>{
+    if(state!=='guest')return;
+    const resume=()=>{if(!document.hidden)void refresh().catch(()=>setState('error'));};
+    window.addEventListener('focus',resume);
+    return()=>window.removeEventListener('focus',resume);
+  },[state,refresh]);
   const plan=PACKS[pack],selected=albums.slice(0,plan.albums);
   const count=selected.reduce((n,a)=>n+a.tracks.length,0);
   const change=(i:number,patch:Partial<Album>)=>setAlbums(prev=>prev.map((a,j)=>i===j?{...a,...patch}:a));
@@ -171,7 +177,7 @@ export default function MusicSubmissionPage(){
     if(action==='discard'&&!window.confirm('Discard this private draft and its uploaded files?'))return;
     const r=await request(endpoint,{action,id});
     await refresh();
-    if(action==='discard'){await clean(r.paths);setNote('Private draft removed.');}
+    if(action==='discard'){if(batch.current===id)clear();await clean(r.paths);setNote('Private draft removed.');}
     else if(r.submitted)setNote('Sent to the test review desk. No charge. Your music is still private.');
   }
   return <main className={styles.root}><div className={styles.inner}>
@@ -187,7 +193,12 @@ export default function MusicSubmissionPage(){
       {note&&<p role="status">{note}</p>}{error&&<p role="alert">{error}</p>}
       {busy&&frozen&&<progress value={progress} max={count||1}/>}
     </div>
-    {state==='loading'?<p>Opening your studio…</p>:state==='guest'?<Link className={styles.cta} href="/account">Sign in to submit music →</Link>:
+    {state==='loading'?<p>Opening your studio…</p>:state==='guest'?<section>
+      <h2>Sign in to submit music</h2>
+      <p>Open the account page in a new tab and sign in, then come back here. We’ll keep your package selected.</p>
+      <article><Link className={styles.cta} href="/account" target="_blank" rel="noopener">Open sign-in ↗</Link>
+      <button disabled={busy} onClick={()=>void run(refresh)}>Check my sign-in</button></article>
+    </section>:
     state==='error'?<p role="alert">Studio could not load. <button onClick={()=>void run(refresh)}>Try again</button></p>:<>
     {library.orders.length>0&&<section><h2>Studio orders</h2>
       {library.orders.map(o=><article key={o.id}><div><strong>{o.titles.join(' / ')}</strong>

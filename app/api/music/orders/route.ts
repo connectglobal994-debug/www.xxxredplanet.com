@@ -39,7 +39,20 @@ export async function POST(req:NextRequest){
   const user=await getAuthenticatedUserId(req);
   if(!user)return reply({error:'Sign in again to continue.'},401);
   if(!req.headers.get('content-type')?.startsWith('application/json')||Number(req.headers.get('content-length'))>65536)return reply({error:'Check your release details.'},400);
-  const data=await req.json().catch(()=>null);
+  const reader=req.body?.getReader();
+  if(!reader)return reply({error:'Missing release.'},400);
+  const buffer=new Uint8Array(65536);
+  let used=0,data;
+  try{
+    for(;;){
+      const {done,value}=await reader.read();
+      if(done)break;
+      if(used+value.byteLength>buffer.length){await reader.cancel();return reply({error:'Release details too large.'},413);}
+      buffer.set(value,used);used+=value.byteLength;
+    }
+    data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(buffer.subarray(0,used)));
+  }catch{return reply({error:'Invalid release.'},400);}
+  finally{reader.releaseLock();}
   if(!data||!studioId(data.id))return reply({error:'Choose a valid release.'},400);
   try{
     if(data.action==='rehearse'||data.action==='discard'){

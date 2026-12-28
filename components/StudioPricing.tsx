@@ -2,7 +2,7 @@ import Link from 'next/link';
 import {PACKS,packs} from '@/lib/studioOrder';
 
 export default function StudioPricing(){
-  return <section className="my-8 rounded-3xl border border-red-400/20 bg-gradient-to-br from-[#340e18] via-[#160e14] to-[#09090c] p-5 sm:p-7">
+  return <section id="studio-prices" className="scroll-mt-24 my-8 rounded-3xl border border-red-400/20 bg-gradient-to-br from-[#340e18] via-[#160e14] to-[#09090c] p-5 sm:p-7">
     <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-xl font-bold">Music Studio</h2>
     <span className="text-xs font-medium uppercase tracking-widest text-rose-200">One-time submission · USD</span></div>
     <div className="my-5 grid gap-3 sm:grid-cols-3">{packs.map(k=><Link key={k} href={'/music/submit#'+k}
