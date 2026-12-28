@@ -1,5 +1,35 @@
 # RED PLANET Trading Center — Engineering Specification
 
+## Engineering update · 28 December 2026
+
+The production website and Windows engine are separate systems. This branch adds two read-only paths from Mission Control 50.0. Keep the Windows watchdog and MT5 outside the website. The research workflow requires neither of them.
+
+| Path | What appears on /trading | What establishes trust |
+| --- | --- | --- |
+| Signed-in JSON import | Latest Stage 6 score or a simulated dry-run snapshot per demo slot | Local exporter checks the files. The website treats the result as self-reported and validates shape, account, mode, age and ordering. |
+| V50 command-line observer | Latest Stage 5 archive integrity and time received from the reporter | HMAC authentication of the original bytes, one paired slot per workspace, and an atomic sequence check. This does not certify returns or broker status. |
+
+### Connect a research account
+
+1. Sign in to the portal, open Trading Center and add a demo account. The five slots are for organizing research. Existing workspace risk limits remain shared across slots and cannot place an order.
+2. Follow the [Windows exporter instructions](../integrations/red_planet_bot/README.md) for Stage 6. The download endpoint requires sign-in. Import only the sanitized JSON. A new import replaces that slot's prior report. Keep original research archives locally.
+3. For automatic Stage 5 integrity reporting, configure an independent random 32-byte server secret encoded as 64 hexadecimal characters in the environment variable `RP_OBSERVER_MASTER_KEY`. Keep this server-only and separate across environments. Do not use a Supabase key. The missing-key state disables only automatic pairing. A protected preview that requires a Vercel browser login will not admit the independent Python client. Do not remove preview protection.
+4. With the key configured on an allowed host, choose one account, pair and download the one-time download of the settings file. Merge its three entries into the local private `.env.mission` file, preserving the Telegram settings. Never commit either file. Delete the download. The app loads that file with python-dotenv. OS environment variables take precedence. The stored reporter secret works until revoked or rotated.
+5. From the project folder in the existing virtual environment, run `python -B app.py --check` first. Then use `python -B app.py --test website` for one signed delivery. Expect Accepted and the matching slot on the site. The optional `--watch website` process reports periodically. Stop it with Ctrl+C. Streamlit remains local on 127.0.0.1. No public tunnel or broker login is required.
+6. To disconnect, revoke the pairing in Trading Center and remove the three local observer settings. Revocation clears the latest observation and the server rejects previously signed messages. Rotate a compromised environment master and revoke existing pairings before reissuing them.
+
+### Implementation and verification
+
+- Apply `20261228202528_trading_research_accounts.sql` to development first. It adds only research accounts and a reserved licence table. Both have RLS and no direct user access. The portal verifies the Supabase account and resolves its workspace server-side. Only the service role can write research snapshots. The website has read-only privileges on licences.
+- `/api/trading/accounts` supports numbered account creation, report import, pair/revoke and demo interest/withdrawal. Interest is a reversible flag, never a broker onboarding submission. Requests from outside the current origin are rejected. Reports have a two-minute freshness window, a 30-second clock tolerance and a separate observation time. Old source data stays old even after export.
+- `/api/trading/observer` accepts only the signed V50 backtest envelope. The sender identifies one workspace. A unique database index permits only one paired destination per workspace. The signing key is derived from the server master, workspace, account and a replaceable random nonce. Each write rechecks the nonce and sequence.
+- `rp_bot_licenses` reserves account-scoped, expiring entitlements independent of the AI membership plans. There is no trading product, price, licence issuer or checkout. A future authenticated broker authorization and a separately verified Stripe entitlement would both be required. Neither grants order authority.
+- Run `npm test` with Python 3.10+ and Node 24+ in the checkout. The offline Python suite and synthetic cross-language tests require no MT5 or real account. Verify owner separation, duplicate delivery, expired reports, withdrawal, connection revocation and closed checkout on a test deployment. The Windows engine, real broker permissions, performance and billing require independent acceptance.
+- Roll back by restoring the preceding deployment and removing the observer master from that environment. Keep the tables for reconciliation. Nothing here installs the Stage 6.3.3 repair preview or changes the bot, trader permissions or paid plans.
+
+### Earlier design and future phases
+
+
 ## Product naming and scope
 The product is **RED PLANET Trading Center**. It is not branded as, or named after, any example broker. External platforms are reference examples only; RED PLANET owns the customer experience, bot, subscriptions, account workspace and monitoring.
 

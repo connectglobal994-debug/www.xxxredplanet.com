@@ -1,6 +1,7 @@
 'use client';
 import {useEffect,useState} from 'react';
 import Link from 'next/link';
+import {restoreTradingSession} from '@/lib/tradingSession';
 import PaperScenarioDesk from './PaperScenarioDesk';
 import {demoRiskPreview} from '@/lib/demoRisk';
 
@@ -17,7 +18,7 @@ export default function TradingWorkbench(){
   const values={riskPerTradePct:Number(risk),maxDailyLossPct:Number(daily),maxOpenPositions:Number(positions)};
   const preview=demoRiskPreview(Number(balance),values);
   useEffect(()=>{let active=true;async function load(){
-    try {await fetch('/api/account/session',{cache:'no-store'});const r=await fetch('/api/trading/workspace',{cache:'no-store'});const d=await r.json();if(!active)return;
+    try {await restoreTradingSession();const r=await fetch('/api/trading/workspace',{cache:'no-store'});const d=await r.json();if(!active)return;
       if(r.status===401){setSigned(false);setStatus('Sign in to save demo preferences. The calculator works without an account.');return;}
       if(!r.ok)throw Error(d.error||'Workspace unavailable.');setSigned(true);
       if(d.workspace){setRisk(String(d.workspace.risk_per_trade_pct));setDaily(String(d.workspace.max_daily_loss_pct));setPositions(String(d.workspace.max_open_positions));}
