@@ -1,5 +1,6 @@
 'use client';
 
+import EvaluationDesk from '@/components/lab/EvaluationDesk';
 import Link from 'next/link';
 import { useState } from 'react';
 
@@ -34,7 +35,10 @@ export default function AILabPage() {
     <section className="mx-auto max-w-3xl">
       <Link href="/jobs" className="text-sm text-neonCyan hover:underline">← Careers</Link>
       <h1 className="mt-6 text-4xl font-semibold tracking-tight sm:text-5xl">AI skills lab</h1>
-      <p className="mt-4 text-sm leading-6 text-neutral-300">Practice core AI evaluation judgment with short, original examples. This is a self-guided practice exercise, not a hiring assessment or qualification. Answers stay in this browser page.</p>
+      <p className="mt-4 text-sm leading-6 text-neutral-300">Practice reviewing AI answers. Choose a signed-in assignment for human feedback or try the quick quiz on your own.</p>
+      <EvaluationDesk/>
+      <h2 className="mt-8 text-2xl font-bold">Quick practice quiz</h2>
+      <p className="mt-2 text-sm text-neutral-300">This quiz is for independent practice. Quiz answers stay in this browser page.</p>
       <div className="mt-9 space-y-5">
         {exercises.map((exercise, index) => <fieldset key={exercise.question} className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
           <legend className="px-2 text-sm font-semibold text-[#f4ad96]">Exercise {index + 1}</legend>

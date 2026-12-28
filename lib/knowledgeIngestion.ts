@@ -59,10 +59,10 @@ export function sectionTitle(title: string, part: number, total: number) {
   const suffix = ' · Part ' + part + '/' + total;
   return Array.from(title).slice(0,180-suffix.length).join('')+suffix;
 }
-export async function boundedJson(request: Request): Promise<Record<string,unknown>> {
+export async function boundedJson(request: Request, limit = MAX_JSON_BYTES): Promise<Record<string,unknown>> {
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) throw new InputError('Send a JSON request.');
   const declared=Number(request.headers.get('content-length')||0);
-  if(declared>MAX_JSON_BYTES) throw new InputError('The upload exceeds the request size limit.');
+  if(declared>limit) throw new InputError('The upload exceeds the request size limit.');
   const reader=request.body?.getReader();
   if(!reader)throw new InputError('A JSON request body is required.');
   const decoder=new TextDecoder('utf-8',{fatal:true});
@@ -71,7 +71,7 @@ export async function boundedJson(request: Request): Promise<Record<string,unkno
     while(true){
       const {done,value}=await reader.read();if(done)break;
       bytes+=value.byteLength;
-      if(bytes>MAX_JSON_BYTES){await reader.cancel();throw new InputError('The upload exceeds the request size limit.');}
+      if(bytes>limit){await reader.cancel();throw new InputError('The upload exceeds the request size limit.');}
       raw+=decoder.decode(value,{stream:true});
     }
     raw+=decoder.decode();

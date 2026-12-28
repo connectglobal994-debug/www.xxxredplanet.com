@@ -1,11 +1,11 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {PRO_VOICE_SECONDS,STANDARD_VOICE_SECONDS,voiceClock} from '@/lib/aiAttachments';
+import {FILE_LIMITS,type UploadTier,voiceClock} from '@/lib/aiAttachments';
 import {prepareVoiceFile} from '@/lib/aiVoice';
 
 type RecorderProps={
   disabled:boolean;
-  pro:boolean;
+  tier:UploadTier;
   onAttach:(file:File)=>Promise<boolean>;
   onDraftChange:(busy:boolean)=>void;
 };
@@ -13,8 +13,8 @@ type Phase='idle'|'starting'|'recording'|'paused'|'preview'|'preparing';
 
 const button='rounded-lg border border-white/15 px-3 py-2 text-xs text-neutral-200 hover:bg-white/5 disabled:opacity-40';
 
-export default function VoiceRecorder({disabled,pro,onAttach,onDraftChange}:RecorderProps){
-  const limit=pro?PRO_VOICE_SECONDS:STANDARD_VOICE_SECONDS;
+export default function VoiceRecorder({disabled,tier,onAttach,onDraftChange}:RecorderProps){
+  const limit=FILE_LIMITS[tier].voice;
   const recorder=useRef<MediaRecorder|null>(null),stream=useRef<MediaStream|null>(null);
   const timer=useRef<ReturnType<typeof setInterval>|null>(null);
   const mounted=useRef(true),localUrl=useRef<string|null>(null);
@@ -134,7 +134,7 @@ export default function VoiceRecorder({disabled,pro,onAttach,onDraftChange}:Reco
       <button type="button" disabled={disabled||phase==='preparing'} onClick={()=>void attach()} className="rounded-lg bg-neonCyan px-3 py-2 text-xs font-bold text-deepSpace disabled:opacity-40">{phase==='preparing'?'Saving…':'Attach privately'}</button>
       <a download={preview.file.name} href={preview.url} className="px-2 py-2 text-xs underline">Save original</a>
       <button type="button" disabled={phase==='preparing'} onClick={discard} className="px-2 py-2 text-xs underline">Discard</button>
-      <p className="w-full text-xs text-neutral-400">The preview stays on this device until you attach it.</p>
+      <p className="w-full text-xs text-neutral-400">The preview stays on this device until you attach it. Long voice notes use compact audio. Save the original for higher quality.</p>
     </>:<>
       <span className="text-xs text-white tabular-nums">{phase==='paused'?'Paused':'Recording'} · {voiceClock(elapsed)} / {voiceClock(limit)}</span>
       <button type="button" onClick={pauseOrResume} className={button}>{phase==='paused'?'Resume':'Pause'}</button>

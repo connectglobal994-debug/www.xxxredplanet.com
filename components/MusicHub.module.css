@@ -108,3 +108,79 @@
   .song { gap: 10px; }
   .rowActions button:nth-child(2) { min-width: 100px; }
 }
+
+/* Listening room */
+.hub { --ink:#fffafa;--red:#ff535f;--dim:#c3b9bf; --line:#f4c7da28; background:radial-gradient(ellipse at 80% 5%,#310914 0,transparent 35%),#070609; padding-top:28px; }
+.nav span {letter-spacing:.12em;font-size:12px}
+.nav b {color:#ff3d4f}
+.nav a:last-child {border:1px solid #ff475a75;border-radius:8px;padding:9px 15px;color:#ff98a1}
+.hero {
+  isolation:isolate;position:relative;border-radius:16px; border:1px solid #ff63454d;
+  background:linear-gradient(95deg,#070509c9,transparent 69%),url('/studio-session.webp') 75% 48% / cover no-repeat #210810;
+  min-height:clamp(330px,36vw,438px);
+}
+.hero:after {content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(0deg,#070306e6,transparent 54%),linear-gradient(90deg,#070407c7,transparent 80%)}
+.actions .primary,.actions .primary:hover {background:#d80928;color:white;border-color:#ff6c7c;box-shadow:0 4px 28px #ff08254a}
+.actions .primary:hover {background:#f01e37}
+.actions button,.actions a {border-radius:9px}
+.kicker {color:#ff9a9d}
+.lead {min-width:0}
+.lead h1 {font-size:clamp(28px,4.85vw,68px);letter-spacing:-.045em}
+.meter {display:flex;gap:3px;align-items:center;height:25px;margin-bottom:16px}
+.meter i {width:3px;border-radius:3px;background:#ff3548;box-shadow:0 0 8px #ff001ccc}
+.shelf {margin:28px 0}
+.shelf header,.resources {display:flex;gap:18px;align-items:center;justify-content:space-between}
+.shelf h2,.collection h2 {font-size:clamp(22px,2.4vw,28px);font-weight:780;letter-spacing:-.04em;overflow-wrap:anywhere}
+.shelf a,.collection>button,.albumLink {color:#ff8390;font-weight:600;font-size:13px}
+.rail {display:grid;grid-auto-flow:column;grid-auto-columns:clamp(130px,15vw,168px);gap:18px;overflow-x:auto;scroll-snap-type:x proximity;padding:14px 5px 10px;margin-inline:-5px;scrollbar-width:thin}
+.rail button {display:grid;text-align:left;min-width:0;grid-template-columns:minmax(0,1fr);scroll-snap-align:start;align-content:start}
+.cover {position:relative;display:grid;aspect-ratio:1;border-radius:12px;overflow:hidden;margin-bottom:10px;border:1px solid #ffddda27}
+.cover img {object-fit:cover}
+.cover .sleeve {width:100%;height:100%;font-size:42px}
+.cover em {position:absolute;right:9px;bottom:9px;border-radius:8px;display:grid;place-items:center;min-width:32px;height:32px;padding:0 8px;background:#07060bcf;font:700 11px ui-monospace,monospace;box-shadow:0 4px 17px #0a000852}
+.rail button:hover em {background:#e30027}
+.rail strong,.rail small,.albumLink {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.rail small,.resources span,.collection p {color:var(--dim);font-size:13px}
+.albumLink {max-width:140px}
+.duration {display:grid;gap:6px;justify-items:end}
+.catalogue {scroll-margin-top:90px}
+.collection {padding:24px 0;border-bottom:1px solid var(--line)}
+.collection h2 {margin-top:16px}
+.collection .actions {margin-top:16px}
+.collection p {max-width:32em;overflow-wrap:anywhere}
+.more {margin:18px auto;padding:12px 24px;display:block;border:1px solid var(--line);border-radius:99px}
+.resources {align-items:flex-start;margin:18px 0;flex-wrap:wrap}
+.resources a {flex:1;min-width:min(100%,220px)}
+.resources span {display:block}
+.resources strong {color:#ff8993}
+.services a {background:radial-gradient(circle at 91% -20%,#921c2d,transparent 58%),#1b0d14;border-color:#8d2b3a}
+.services a:nth-child(2) {background:radial-gradient(circle at 91% -20%,#173a90,transparent 58%),#100e24;border-color:#284883}
+.services strong {font-size:19px}
+.row[data-selected=true] {background:#fb0a2c17;border-color:#ff124338}
+@media(max-width:760px){
+  .albumLink {max-width:80px}
+  .record {max-width:220px}
+  .actions a {padding-inline:4px}
+  .tools button {font-size:16px}
+}
+@media(max-width:620px){
+  .hero {gap:4px}
+  .shelf a {font-size:12px}
+  .lead {width:100%}
+  .hero:after {background:linear-gradient(0deg,#060309 5%,#060309bc 52%,transparent 92%)}
+  .record {margin-bottom:-14px}
+  .services {gap:10px}
+}
+
+@media(min-width:701px) {
+ .hero .record {max-width:244px; align-self:end; justify-self:start; margin-bottom:-18px}
+}
+@media(max-width:700px) {
+ .hero {background-position:82% center;justify-content:space-between}
+ .hero .record {width:34%; align-self:flex-start}
+}
+@media(max-width:450px) {
+ .nav{gap:7px;font-size:12px}
+ .nav span{font-size:10px;letter-spacing:.065em}
+ .nav a:last-child{padding:8px;flex-shrink:0}
+}

@@ -1,3 +1,4 @@
+import StudioPricing from '@/components/StudioPricing';
 import StripeTestButton from '@/components/billing/StripeTestButton';
 import {PLAN_LIMITS} from '@/lib/aiModelAccess';
 import {MEMBERSHIP_PLANS} from '@/supabase/functions/_shared/membership-catalog';
@@ -18,11 +19,12 @@ export default function MembershipPage() {
           <li>{PLAN_LIMITS[p.tier].minuteLimit} requests per minute</li>
           <li>Up to {PLAN_LIMITS[p.tier].outputTokens.toLocaleString()} response tokens</li>
           <li>Private saved chats and creator tools</li>
-          <li>{p.tier==='pro'?'10-minute voice notes and photo attachments':'Voice notes up to 2 minutes'}</li>
+          <li>{p.tier==='pro'?'Voice up to 20 min · 20 MiB':p.tier==='basic'?'Voice up to 6 min · 6 MiB':'Voice up to 2 min · 2 MiB'}</li>
         </ul>
         {p.tier==='free'?<a href="/account" className="rounded-xl bg-marsRed px-4 py-3 text-center font-bold">Get started</a>:<div className="space-y-3"><StripeTestButton plan={p.code}/><a href={'mailto:redplanetcodes@gmail.com?subject='+encodeURIComponent('Red Planet '+p.label+' membership enquiry')+'&body='+encodeURIComponent('Hello Red Planet, I would like to enquire about the '+p.label+' membership at $'+p.amount_minor/100+' per month.')} className="block rounded-xl border border-neonCyan/40 px-4 py-3 text-center text-sm font-semibold text-neonCyan hover:bg-neonCyan/10">Enquire about {p.label}</a></div>}
       </article>)}
     </section>
+    <StudioPricing />
     <section className="mt-8 rounded-2xl border border-white/10 p-6 text-sm leading-6 text-neutral-300">
       <h2 className="text-lg font-bold text-white">Availability and billing</h2><p className="mt-2">Prices include applicable tax. You can join free today. Paid memberships are open for enquiries only. Sending an enquiry does not start a subscription.</p>
       <p className="mt-2">During the initial rollout, all members share a sitewide limit of 30 live AI requests a day. Personal plan limits also apply. You can keep using the reference library when live answers are unavailable.</p>

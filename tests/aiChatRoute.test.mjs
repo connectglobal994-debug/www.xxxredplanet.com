@@ -28,7 +28,7 @@ const question={conversationId,messages:[{role:'user',content:'Explain these lin
 function request(body){
   return new NextRequest('https://redplanet.test/api/chat',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer fixture'},body:JSON.stringify(body)});
 }
-function simulate(t,{tier='pro',reserved=tier,provider='openai'}={}){
+function simulate(t,{tier='pro',reserved=tier,provider='openai',events=null,member=null,storedSize=0}={}){
   process.env.RP_AI_MODEL_PROVIDER=provider;
   const trace={external:[],persisted:[],reservations:0};
   const access=plan=>({tier:plan,...PLAN_LIMITS[plan],minuteUsed:0,dayUsed:0,resetAt:'2027-01-01T00:00:00Z'});
@@ -42,10 +42,20 @@ function simulate(t,{tier='pro',reserved=tier,provider='openai'}={}){
         return Response.json({...access(reserved),allowed:true});
       }
       if(pathname==='/rest/v1/rp_ai_conversations'&&!options.body)return Response.json([{id:conversationId}]);
-      if(pathname==='/rest/v1/rp_ai_knowledge'||pathname==='/rest/v1/memberships')return Response.json([]);
+      if(pathname==='/rest/v1/rp_ai_knowledge')return Response.json([]);
+      if(pathname==='/rest/v1/memberships')return Response.json(member?[{
+        status:'active',plan_code:member+'_monthly',current_period_start:'2020-01-01T00:00:00Z',current_period_end:'2099-01-01T00:00:00Z',
+      }]:[]);
+      if(pathname.startsWith('/storage/v1/object/upload/sign/rp-ai-private/'))return Response.json({url:pathname+'?token=test-only'});
+      if(pathname.startsWith('/storage/v1/object/info/rp-ai-private/'))return Response.json({metadata:{mimetype:'audio/wav',size:storedSize}});
+      if(pathname==='/rest/v1/rp_ai_attachments'&&options.body){
+        trace.persisted.push(JSON.parse(options.body));
+        return Response.json([{id:'33333333-3333-4333-8333-333333333333',...JSON.parse(options.body)}]);
+      }
       if(options.body){trace.persisted.push(JSON.parse(options.body));return new Response(null,{status:204});}
     }
     trace.external.push({hostname,payload:options.body&&JSON.parse(options.body)});
+    if(events)return new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
     if(hostname==='api.openai.com')return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:'Example answer'}]}]});
     if(hostname==='generativelanguage.googleapis.com')return Response.json({candidates:[{content:{parts:[{text:'Example answer'}]}}]});
     throw Error('Unexpected request');
@@ -105,3 +115,89 @@ test('workspace shortcuts run without an external model or usage charge',async t
   assert.equal(trace.external.length,0);
   assert.equal(trace.reservations,0);
 });
+
+const webRequest={conversationId,allowExternalLLM:true,stream:true,webSearch:true,messages:[
+  {role:'user',content:'prior message'},{role:'assistant',content:'prior reply'},{role:'user',content:'Latest news in Nairobi?'},
+]};
+test('web search is off by default and disabled on downgrade, old clients and attachments',async t=>{
+  const trace=simulate(t,{reserved:'basic'});
+  const old=process.env.RP_AI_WEB_SEARCH_ENABLED;
+  try{
+    delete process.env.RP_AI_WEB_SEARCH_ENABLED;
+    assert.equal((await POST(request(webRequest))).status,403);
+    process.env.RP_AI_WEB_SEARCH_ENABLED='true';
+    assert.equal((await POST(request({...webRequest,stream:false}))).status,403);
+    assert.equal((await POST(request({...webRequest,attachmentIds:[userId]}))).status,403);
+    assert.equal((await POST(request(webRequest))).status,403);
+    assert.equal(trace.reservations,1);
+    assert.equal(trace.external.length,0);
+  }finally{
+    if(old===undefined)delete process.env.RP_AI_WEB_SEARCH_ENABLED;else process.env.RP_AI_WEB_SEARCH_ENABLED=old;
+  }
+});
+test('one standalone Pro search reserves quota, streams public text, persists inline citations and excludes history',async t=>{
+  const events=[
+    {type:'response.web_search_call.searching'},
+    {type:'response.reasoning.delta',delta:'PRIVATE'},
+    {type:'response.output_text.delta',delta:'See '},
+    {type:'response.output_text.delta',delta:'[1]'},
+    {type:'response.completed',response:{output:[{type:'message',content:[
+      {type:'output_text',text:'See [1]',annotations:[{type:'url_citation',start_index:4,end_index:7,url:'https://example.org/a',title:'Test'}]},
+    ]}]}},
+  ];
+  const trace=simulate(t,{events});
+  const old=process.env.RP_AI_WEB_SEARCH_ENABLED;
+  try{
+    process.env.RP_AI_WEB_SEARCH_ENABLED='true';
+    const r=await POST(request(webRequest));
+    const body=await r.text();
+    assert.equal(r.status,200);
+    assert.match(r.headers.get('content-type'),/ndjson/);
+    assert.doesNotMatch(body,/PRIVATE|synthetic/);
+    const messages=body.trim().split('\n').map(line=>JSON.parse(line));
+    assert.deepEqual(messages.map(m=>m.event),['start','search','text','text','done']);
+    assert.equal(messages.at(-1).citations[0].url,'https://example.org/a');
+    assert.equal(trace.reservations,1);
+    assert.equal(trace.external.length,1);
+    const payload=trace.external[0].payload;
+    assert.equal(payload.max_tool_calls,1);
+    assert.equal(payload.stream,true);
+    assert.deepEqual(payload.input,webRequest.messages.slice(-1));
+    const assistant=trace.persisted.find(m=>m.role==='assistant');
+    assert.deepEqual(assistant.metadata.citations,messages.at(-1).citations);
+    assert.equal(assistant.content,'See [1]');
+  }finally{
+    if(old===undefined)delete process.env.RP_AI_WEB_SEARCH_ENABLED;else process.env.RP_AI_WEB_SEARCH_ENABLED=old;
+  }
+});
+test('truncated provider SSE never persists a successful answer or retries the request',async t=>{
+  const trace=simulate(t,{events:[{type:'response.output_text.delta',delta:'Partial'}]});
+  const response=await POST(request({...webRequest,webSearch:false}));
+  const body=await response.text();
+  assert.match(body,/interrupted/);
+  assert.equal(trace.persisted.some(m=>m.role==='assistant'),false);
+  assert.equal(trace.external.length,1);
+  assert.equal(trace.reservations,1);
+});
+
+for(const [member,max] of [['basic',6],['pro',20]]){
+  test(member+' private voice upload checks ownership and actual storage size before saving',async t=>{
+    const size=max*1024*1024;
+    const trace=simulate(t,{tier:member,member,storedSize:size});
+    const meta={conversationId,contentType:'audio/wav',fileName:'voice.wav',size};
+    const signed=await signUpload(request(meta));
+    assert.equal(signed.status,200);
+    const intent=await signed.json();
+    assert.ok(intent.objectPath.startsWith(userId+'/'+conversationId+'/'));
+    const info={...meta,objectPath:intent.objectPath};
+    assert.equal((await finalize(request({...info,objectPath:intent.objectPath.replace(userId,conversationId)}))).status,403);
+    assert.equal((await finalize(request({...info,size:size-1}))).status,400);
+    assert.equal(trace.persisted.length,0);
+    assert.equal((await finalize(request(info))).status,201);
+    assert.equal(trace.persisted[0].byte_size,size);
+    assert.equal(trace.persisted[0].owner_user_id,userId);
+    assert.equal(trace.external.length,0);
+    assert.equal(trace.reservations,0);
+    assert.equal((await signUpload(request({...meta,size:size+1}))).status,member==='basic'?403:400);
+  });
+}

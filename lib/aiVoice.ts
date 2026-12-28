@@ -1,9 +1,10 @@
-// Decode the locally recorded container before uploading. A 10-minute mono
-// 8 kHz PCM voice note fits in the 10 MiB Pro allowance with room for headers.
+// A 20-minute voice note fits in ~9.2 MiB as unsigned 8-bit mono PCM.
+// Use 16-bit PCM for shorter recordings. Keep the original available locally.
 export const VOICE_RATE = 8000;
 
 export function voiceWav(samples:Float32Array) {
-  const size=samples.length*2;
+  const width=samples.length>600*VOICE_RATE?1:2;
+  const size=samples.length*width;
   const bytes=new ArrayBuffer(44+size);
   const view=new DataView(bytes);
   function label(index:number,value:string){
@@ -12,12 +13,13 @@ export function voiceWav(samples:Float32Array) {
   label(0,'RIFF'); view.setUint32(4,36+size,true); label(8,'WAVE'); label(12,'fmt ');
   view.setUint32(16,16,true);
   view.setUint16(20,1,true); view.setUint16(22,1,true);
-  view.setUint32(24,VOICE_RATE,true); view.setUint32(28,VOICE_RATE*2,true);
-  view.setUint16(32,2,true); view.setUint16(34,16,true);
+  view.setUint32(24,VOICE_RATE,true); view.setUint32(28,VOICE_RATE*width,true);
+  view.setUint16(32,width,true); view.setUint16(34,width*8,true);
   label(36,'data');view.setUint32(40,size,true);
   for(let i=0;i<samples.length;i++){
     const s=Math.min(1,Math.max(-1,samples[i]??0));
-    view.setInt16(44+2*i,Math.round(s*(s<0?32768:32767)),true);
+    if(width===1)view.setUint8(44+i,Math.round((s+1)*127.5));
+    else view.setInt16(44+2*i,Math.round(s*(s<0?32768:32767)),true);
   }
   return bytes;
 }

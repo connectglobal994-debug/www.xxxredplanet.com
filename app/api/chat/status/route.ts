@@ -1,3 +1,4 @@
+import {webAvailable} from '@/lib/aiReplyStream';
 import {NextRequest,NextResponse} from 'next/server';
 import {getAuthenticatedUserId} from '@/lib/supabaseUser';
 import {hasSupabaseAdminConfig,supabaseAdmin} from '@/lib/supabaseAdmin';
@@ -14,5 +15,5 @@ export async function GET(request:NextRequest){
   try{
     if(hasSupabaseAdminConfig())usage=parseAccess(await supabaseAdmin<unknown>('rpc/rp_ai_model_access',{method:'POST',body:JSON.stringify({p_user_id:userId}),signal:AbortSignal.timeout(8000)}));
   }catch{ /* Storage and privileges must be verified before paid usage is possible. */ }
-  return NextResponse.json({providers:providerInventory(process.env),activeProvider:config?.provider??null,modelModeAvailable:Boolean(config&&usage),imageModeAvailable:imageProcessingAllowed(config?.provider,process.env.RP_AI_MULTIMODAL_ENABLED,true,usage?.tier),mediaModeAvailable:Boolean(usage&&mediaProcessingAllowed(config?.provider,process.env.RP_AI_MULTIMODAL_ENABLED,true)),usage,defaultMode:'reference',releaseState:!config?'paused':!usage?'usage_control_unavailable':'configured'}, {headers});
+  return NextResponse.json({webSearchAvailable:webAvailable(config?.provider,usage?.tier,process.env.RP_AI_WEB_SEARCH_ENABLED),providers:providerInventory(process.env),activeProvider:config?.provider??null,modelModeAvailable:Boolean(config&&usage),imageModeAvailable:imageProcessingAllowed(config?.provider,process.env.RP_AI_MULTIMODAL_ENABLED,true,usage?.tier),mediaModeAvailable:Boolean(usage&&mediaProcessingAllowed(config?.provider,process.env.RP_AI_MULTIMODAL_ENABLED,true)),usage,defaultMode:'reference',releaseState:!config?'paused':!usage?'usage_control_unavailable':'configured'}, {headers});
 }

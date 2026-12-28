@@ -1,8 +1,10 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Red Planet · Music Review Desk</title><style>
 :root{color-scheme:dark;--bg:#09070a;--panel:#171117;--line:#40202a;--red:#f12b42;--muted:#b9aeb4}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#fff8fa;font:15px/1.6 Inter,system-ui,sans-serif}.wrap{width:min(1100px,92%);margin:45px auto}.panel,.item{padding:22px;border:1px solid var(--line);border-radius:14px;background:var(--panel);margin:14px 0}h1{font-size:clamp(30px,5vw,48px);margin:8px 0}.muted{color:var(--muted)}button{padding:10px 15px;border:0;border-radius:8px;background:var(--red);color:white;font-weight:800;cursor:pointer;margin:5px}button.secondary{background:#33212a;border:1px solid var(--line)}button:disabled{opacity:.5}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.status{padding:4px 9px;border-radius:99px;background:#35131e;color:#ff9aa6;font-size:12px}.error{color:#ff8e9c}.success{color:#9fe4b0}audio{width:100%;max-width:600px}pre{white-space:pre-wrap;overflow-wrap:anywhere}
-</style></head><body><main class="wrap"><p class="muted">RED PLANET · INTERNAL OPERATIONS</p><h1>Music review desk</h1><p class="muted">Review artist submissions, listen to private masters and make a recorded decision. Only authorized editors, moderators and administrators can enter.</p><section id="gate" class="panel">Checking administrator access…</section><section id="queue"></section></main>
+article h2,.muted{overflow-wrap:anywhere}.field{margin:12px 0}.field label{display:block;font-weight:600}.field input{display:block;max-width:100%}.field input::file-selector-button{padding:10px 14px;background:#38202d;color:#fff;border:1px solid #7f4556;border-radius:10px;margin-right:10px;cursor:pointer}button:disabled{cursor:not-allowed}.audio{margin-bottom:20px}button:focus-visible,input:focus-visible{outline:2px solid #fdbfc8;outline-offset:3px}
+</style></head><body><main class="wrap"><p class="muted">RED PLANET · INTERNAL OPERATIONS</p><h1>Music review desk</h1><p class="muted">Review artist submissions, listen to private masters and make a recorded decision. Only authorized editors, moderators and administrators can enter.</p><section id="gate" class="panel">Checking administrator access…</section><p role="status" class="success" id="notice"></p><section id="queue"></section><button class="secondary" id="more" hidden>Load more submissions</button></main>
 <script src="supabase-config.js"></script><script type="module">
 import{createClient}from"https://esm.sh/@supabase/supabase-js@2";
+import {delivery,decide} from "./music-review.mjs";
 await window.RP_SUPABASE_CONFIG_READY;
 const cfg=window.RP_SUPABASE_CONFIG||{};const db=createClient(cfg.url,cfg.anonKey);
 const gate=document.getElementById("gate"),queue=document.getElementById("queue");
@@ -15,59 +17,104 @@ async function init(){
  const roleSet=new Set((roles||[]).map(x=>x.role));if(![...roleSet].some(x=>["administrator","moderator","editor"].includes(x))){gate.textContent="Access denied. This account does not have music-review permissions.";return;}
  window.rpCanPublish=roleSet.has("administrator")||roleSet.has("editor");
  gate.innerHTML='<strong class="success">Authorized reviewer</strong><p class="muted">'+esc(user.email)+'</p><button id="refresh">Refresh queue</button>';
- document.getElementById("refresh").onclick=loadQueue;await loadQueue();
+ document.getElementById("refresh").onclick=()=>loadQueue();
+ document.getElementById("more").onclick=()=>loadQueue(true);await loadQueue();
 }
-async function loadQueue(){
- queue.textContent="Loading pending submissions…";
- const{data,error}=await db.from("music_submissions").select("id,title,submission_type,status,description,audio_object_path,artwork_object_path,contributor_credits,submitted_at,artist_profile_id,artist_profiles(artist_name,owner_user_id)").in("status",["submitted","needs_changes","rights_review"]).order("submitted_at",{ascending:true});
+let busy=0;
+async function loadQueue(append=false){
+ const more=document.getElementById('more'),refresh=document.getElementById('refresh');
+ if(busy)return;
+ more.disabled=refresh.disabled=true;
+ if(!append)queue.textContent="Loading pending submissions…";
+ const start=append?queue.querySelectorAll('article').length:0;
+ const{data,error}=await db.from("music_submissions").select("id,title,submission_type,status,description,audio_object_path,contributor_credits,submitted_at,updated_at,rights_declaration,release_date,ai_assistance_disclosed,sample_disclosure,album_title,track_number,artist_profiles(artist_name)").in("status",["submitted","needs_changes","rights_review"]).order("submitted_at",{ascending:true}).order("track_number",{ascending:true}).order("id",{ascending:true}).range(start,start+49);
+ more.disabled=refresh.disabled=false;
+ if(error&&append){document.getElementById('notice').textContent='Could not load the next page. Try again.';return;}
+ more.hidden=(data?.length??0)<50;
  if(error){queue.innerHTML='<p class="error">'+esc(error.message)+'</p>';return;}
- queue.innerHTML="";
+ if(!append)queue.innerHTML="";
+ if(append&&!data?.length)return;
  if(!data?.length){queue.innerHTML='<section class="panel">No submissions awaiting review.</section>';return;}
  for(const item of data){
-  const el=document.createElement("article");el.className="item";
-  el.innerHTML='<div class="row"><span class="status">'+esc(item.status)+'</span><span class="muted">'+esc(item.submission_type)+'</span></div><h2>'+esc(item.title)+'</h2><p>Artist: '+esc(item.artist_profiles?.artist_name)+' · Submitted: '+esc(item.submitted_at||"date unavailable")+'</p><p class="muted">'+esc(item.description||"No additional description")+'</p><p class="muted">Credits: '+esc(JSON.stringify(item.contributor_credits||[]))+'</p><div class="audio muted">Loading private audio preview…</div><div class="field"><label>Approved public audio master (required to publish)</label><input class="delivery-file" type="file" accept="audio/*"></div><div class="field"><label>Approved public artwork (optional)</label><input class="artwork-delivery-file" type="file" accept="image/jpeg,image/png,image/webp"></div><label class="muted">Reviewer notes (required when requesting changes or rejecting)<textarea class="review-notes" rows="3" style="display:block;width:100%;margin:8px 0;padding:10px;background:#09070a;color:white;border:1px solid #40202a;border-radius:8px"></textarea></label><div class="row"><button data-action="publish">Publish release</button><button class="secondary" data-action="needs_changes">Request changes</button><button class="secondary" data-action="rejected">Reject</button></div><p class="muted result" aria-live="polite"></p>';
-  const publishButton=el.querySelector('button[data-action="publish"]');if(!window.rpCanPublish)publishButton.hidden=true;
-  const audioBox=el.querySelector(".audio");
-  const{data:file,error:fileError}=await db.storage.from("rp-music-private").createSignedUrl(item.audio_object_path,300);
-  if(fileError)audioBox.textContent="Audio preview unavailable: "+fileError.message;
-  else audioBox.innerHTML='<audio controls preload="none" src="'+esc(file.signedUrl)+'"></audio>';
-  el.querySelectorAll("button[data-action]").forEach(btn=>btn.addEventListener("click",async()=>{
-   if(!confirm((btn.dataset.action==="publish"?"Publish approved release: ":"Record decision: ")+item.title+"?"))return;
-   const reviewerNotes=el.querySelector(".review-notes").value.trim();if(["needs_changes","rejected"].includes(btn.dataset.action)&&!reviewerNotes){const result=el.querySelector(".result");result.textContent="Add a clear reviewer note before requesting changes or rejecting.";result.className="result error";return;}
-   btn.disabled=true;const result=el.querySelector(".result");
-   if(btn.dataset.action==="publish"){
-    const publicFile=el.querySelector(".delivery-file").files?.[0];
-    if(!publicFile){result.textContent="Choose the final approved audio master first.";result.className="result error";btn.disabled=false;return;}
-    if(publicFile.size>100*1024*1024){result.textContent="Public master must be 100 MB or smaller.";result.className="result error";btn.disabled=false;return;}
-    const artworkFile=el.querySelector(".artwork-delivery-file").files?.[0]||null;
-    if(artworkFile&&(!["image/jpeg","image/png","image/webp"].includes(artworkFile.type)||artworkFile.size>8*1024*1024)){result.textContent="Artwork must be JPEG, PNG or WebP and 8 MB or smaller.";result.className="result error";btn.disabled=false;return;}
-    const ext=(publicFile.name.split(".").pop()||"mp3").toLowerCase().replace(/[^a-z0-9]/g,"");
-    const deliveryPath="releases/"+crypto.randomUUID()+"."+ext;
-    const{error:uploadError}=await db.storage.from("rp-music-public").upload(deliveryPath,publicFile,{upsert:false,contentType:publicFile.type||"audio/mpeg"});
-    if(uploadError){result.textContent=uploadError.message;result.className="result error";btn.disabled=false;return;}
-    let artworkDeliveryPath=null;
-    if(artworkFile){
-      const artworkExt=(artworkFile.name.split(".").pop()||"jpg").toLowerCase().replace(/[^a-z0-9]/g,"");
-      artworkDeliveryPath="artwork/"+crypto.randomUUID()+"."+artworkExt;
-      const{error:artworkUploadError}=await db.storage.from("rp-music-public").upload(artworkDeliveryPath,artworkFile,{upsert:false,contentType:artworkFile.type});
-      if(artworkUploadError){await db.storage.from("rp-music-public").remove([deliveryPath,...(artworkDeliveryPath?[artworkDeliveryPath]:[])]);result.textContent="Artwork upload failed; audio upload was cleaned up: "+artworkUploadError.message;result.className="result error";btn.disabled=false;return;}
+  if([...queue.children].some(row=>row.dataset.submission===item.id))continue;
+  const el=document.createElement("article");el.className="item";el.dataset.submission=item.id;
+  el.innerHTML=`
+    <div class="row"><span class="status">${esc(item.status)}</span>
+      <span class="muted">${esc(item.album_title ? item.album_title+" · Track "+item.track_number : item.submission_type)}</span>
+    </div>
+    <h2>${esc(item.title)}</h2>
+    <p>${esc(item.artist_profiles?.artist_name)} · Submitted ${esc(item.submitted_at||"date unavailable")}</p>
+    <p class="muted">${esc(item.description||"No additional description")}</p>
+    <p class="muted">Credits · ${esc(JSON.stringify(item.contributor_credits||[]))}</p>
+    <p class="muted">AI assistance · ${item.ai_assistance_disclosed?"Disclosed":"None declared"} · Samples · ${esc(item.sample_disclosure||"None declared")}</p>
+    ${item.release_date?'<p>Requested release date · '+esc(item.release_date)+'</p>':''}
+    <div class="audio"><button class="secondary preview">Load private preview</button><div role="status"></div></div>
+    <div class="masters">
+      <div class="field"><label>Approved public audio master · up to 100 MB
+        <input class="delivery-file" type="file" accept=".mp3,.wav,.m4a,.mp4,.ogg,.flac,.webm,.aac"></label></div>
+      <div class="field"><label>Optional artwork · up to 8 MB
+        <input class="artwork-delivery-file" type="file" accept="image/jpeg,image/png,image/webp"></label></div>
+    </div>
+    <label class="muted">Reviewer notes (required when requesting changes or rejecting)
+      <textarea class="review-notes" maxlength="4000" rows="3" style="display:block;width:100%;margin:8px 0;padding:10px;background:#09070a;color:white;border:1px solid #40202a;border-radius:8px"></textarea></label>
+    <div class="row"><button data-action="publish" disabled>Publish release</button>
+      <button class="secondary" data-action="needs_changes">Request changes</button>
+      <button class="secondary" data-action="rejected">Reject</button></div>
+    <p class="muted result" aria-live="polite"></p>`;
+  const get=selector=>el.querySelector(selector);
+  const publish=get('[data-action="publish"]'),preview=get('.preview');
+  const mayPublish=window.rpCanPublish&&item.rights_declaration&&item.status!=='needs_changes';
+  publish.hidden=get('.masters').hidden=!mayPublish;
+  const audio=get('.delivery-file'),artwork=get('.artwork-delivery-file');
+  const show=(message,style='muted')=>{get('.result').textContent=message;get('.result').className='result '+style;};
+  function validate(){
+    publish.disabled=true;
+    if(!mayPublish){
+      if(window.rpCanPublish)show(item.status==='needs_changes'?'Awaiting artist revisions.':'A rights declaration is required for publication.');
+      return false;
     }
-    const releaseType=["ep","album"].includes(item.submission_type)?item.submission_type:"single";
-    const slug=(item.title+"-"+item.id.slice(0,8)).toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
-    const{data:release,error:releaseError}=await db.from("releases").insert({submission_id:item.id,artist_profile_id:item.artist_profile_id,slug,title:item.title,release_type:releaseType,release_date:new Date().toISOString().slice(0,10),published:false}).select("id").single();
-    if(releaseError){await db.storage.from("rp-music-public").remove([deliveryPath,...(artworkDeliveryPath?[artworkDeliveryPath]:[])]);result.textContent="Release creation failed; uploaded media was cleaned up: "+releaseError.message;result.className="result error";btn.disabled=false;return;}
-    const{error:trackError}=await db.from("tracks").insert({release_id:release.id,title:item.title,track_number:1,audio_delivery_path:deliveryPath,artwork_delivery_path:artworkDeliveryPath});
-    if(trackError){await db.from("releases").delete().eq("id",release.id);await db.storage.from("rp-music-public").remove([deliveryPath,...(artworkDeliveryPath?[artworkDeliveryPath]:[])]);result.textContent="Track setup failed; partial release and audio were cleaned up: "+trackError.message;result.className="result error";btn.disabled=false;return;}
-    const{error:markError}=await db.from("music_submissions").update({status:"published",reviewed_at:new Date().toISOString(),reviewed_by:user.id}).eq("id",item.id);
-    if(markError){await db.from("tracks").delete().eq("release_id",release.id);await db.from("releases").delete().eq("id",release.id);await db.storage.from("rp-music-public").remove([deliveryPath,...(artworkDeliveryPath?[artworkDeliveryPath]:[])]);result.textContent="Submission update failed; publication was rolled back: "+markError.message;result.className="result error";btn.disabled=false;return;}
-    const{error:publishError}=await db.from("releases").update({published:true,published_at:new Date().toISOString()}).eq("id",release.id);
-    if(publishError){await db.from("music_submissions").update({status:"approved",reviewed_at:new Date().toISOString(),reviewed_by:user.id}).eq("id",item.id);await db.from("tracks").delete().eq("release_id",release.id);await db.from("releases").delete().eq("id",release.id);await db.storage.from("rp-music-public").remove([deliveryPath,...(artworkDeliveryPath?[artworkDeliveryPath]:[])]);result.textContent="Could not publish release; publication was rolled back: "+publishError.message;result.className="result error";btn.disabled=false;return;}
-   }else{
-    const{error:updateError}=await db.from("music_submissions").update({status:btn.dataset.action,review_notes:reviewerNotes,reviewed_at:new Date().toISOString(),reviewed_by:user.id}).eq("id",item.id);
-    if(updateError){result.textContent=updateError.message;result.className="result error";btn.disabled=false;return;}
-   }
-   result.textContent=btn.dataset.action==="publish"?"Release published to the public catalogue.":"Decision saved.";result.className="result success";el.remove();
-  }));
+    const file=audio.files[0],cover=artwork.files[0];
+    if(!file){show('Choose the final approved audio master to enable publishing.');return false;}
+    if(!delivery(file)){show('Choose supported audio up to 100 MB. MP3 is recommended for streaming.','error');return false;}
+    if(cover&&!delivery(cover,true)){show('Choose JPEG, PNG or WebP artwork up to 8 MB.','error');return false;}
+    publish.disabled=false;
+    show(file.name+' · Ready for approval.','success');
+    return true;
+  }
+  audio.onchange=artwork.onchange=validate;
+  validate();
+  preview.onclick=async()=>{
+    preview.disabled=true;
+    const box=get('.audio div');
+    box.textContent='Loading preview…';
+    try{
+      const {data,error}=await db.storage.from('rp-music-private').createSignedUrl(item.audio_object_path,300);
+      if(error||!data?.signedUrl)throw Error();
+      const player=document.createElement('audio');
+      player.controls=true;player.preload='none';player.src=data.signedUrl;
+      player.onerror=()=>{box.textContent='Preview expired or unavailable. Reload it to try again.';};
+      box.replaceChildren(player);preview.textContent='Reload private preview';
+    }catch{box.textContent='Private preview unavailable. Check the submission and your access.';}
+    finally{preview.disabled=false;}
+  };
+  el.querySelectorAll('[data-action]').forEach(btn=>btn.onclick=async()=>{
+    const action=btn.dataset.action,note=get('.review-notes').value.trim();
+    if(action==='publish'&&!validate())return;
+    if(action!=='publish'&&!note){show('Add a reviewer note first.','error');return;}
+    if(!confirm((action==='publish'?'Publish now to the public catalogue · ':'Record decision for ')+item.title+'?'))return;
+    const controls=el.querySelectorAll('input,textarea,[data-action]');
+    controls.forEach(x=>x.disabled=true);
+    busy++;more.disabled=refresh.disabled=true;
+    try{
+      await decide(db,item,action,note,delivery(audio.files[0]),delivery(artwork.files[0],true),show);
+      document.getElementById('notice').textContent=item.title+(action==='publish'?' published to the catalogue.':' · Decision saved.');
+      el.remove();
+      if(!queue.childElementCount)queue.textContent='Page complete. Refresh to check for more submissions.';
+    }catch(error){
+      controls.forEach(x=>x.disabled=false);
+      validate();show(error.message||'Could not save this decision.','error');
+    }finally{busy--;more.disabled=refresh.disabled=busy>0;}
+  });
   queue.append(el);
  }
 }

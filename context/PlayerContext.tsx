@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useState, useRef, useCallback, type ReactNode } from 'react';
 import type { Track } from '@/lib/tracks';
-import { afterTrack, insertNext, type RepeatMode } from '@/lib/musicLibrary';
+import { afterTrack, insertNext, playbackCredit, isMusicUUID, type RepeatMode } from '@/lib/musicLibrary';
 
 interface PlayerContextType {
   currentTrack: Track | null;
@@ -46,6 +46,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const active = useRef<Track | null>(null);
   const catalogue = useRef<Track[]>([]);
 
+  const listen = useRef({seconds:0, media:0, at:0, sent:false});
+  function resetClock(audio: HTMLAudioElement) {
+    listen.current.media=audio.currentTime;
+    listen.current.at=performance.now();
+  }
+  function updatePlayback(audio: HTMLAudioElement) {
+    setCurrentTime(audio.currentTime);
+    const tick=listen.current;
+    const track=active.current;
+    if (audio.paused || audio.seeking || !tick.at || tick.sent || !track?.releaseId || !isMusicUUID(track.id)) return;
+    tick.seconds+=playbackCredit(tick.media,audio.currentTime,(performance.now()-tick.at)/1000);
+    resetClock(audio);
+    if (tick.seconds>=30) {
+      tick.sent=true;
+      void fetch('/api/music/plays',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({trackId:track.id}),keepalive:true}).catch(()=>undefined);
+    }
+  }
+
   // TV can refresh its catalogue without overwriting a listener's queue or starting a download.
   const setPlaylist = useCallback((tracks: Track[]) => { catalogue.current = tracks; }, []);
 
@@ -76,6 +95,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!audio || !track.audioUrl) return;
     const attempt = ++playAttempt.current;
     if (active.current?.id !== track.id || active.current.audioUrl !== track.audioUrl || audio.error) {
+      listen.current={seconds:0, media:0, at:0, sent:false};
       audio.pause();
       resetPlayback();
       audio.src = track.audioUrl;
@@ -83,6 +103,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       active.current = track;
       setCurrentTrack(track);
     } else if (audio.ended || restart) {
+      listen.current={seconds:0, media:0, at:0, sent:false};
       audio.currentTime = 0;
       setCurrentTime(0);
     }
@@ -163,10 +184,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }}>
       {children}
       <audio ref={audioRef} preload="metadata"
-        onTimeUpdate={e => setCurrentTime(e.currentTarget.currentTime)}
+        onTimeUpdate={e => updatePlayback(e.currentTarget)}
+        onSeeking={()=>{listen.current.at=0;}} onSeeked={e=>resetClock(e.currentTarget)}
         onDurationChange={e => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
         onWaiting={e => setIsBuffering(!e.currentTarget.paused)}
-        onPlaying={() => { setIsPlaying(true); setIsBuffering(false); setHasError(false); }}
+        onPlaying={e => { resetClock(e.currentTarget); setIsPlaying(true); setIsBuffering(false); setHasError(false); }}
         onPause={() => { setIsPlaying(false); setIsBuffering(false); }}
         onEnded={ended}
         onError={e => { if (e.currentTarget.error && active.current) { setIsPlaying(false); setIsBuffering(false); setHasError(true); } }}

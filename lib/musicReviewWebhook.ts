@@ -1,3 +1,4 @@
+import {recordStudioEvent} from '@/lib/studioCheckout';
 import {stripeRequest,stripeJson} from '@/lib/stripeSandbox';
 import {supabaseAdmin} from '@/lib/supabaseAdmin';
 import {isId,isUUID,record} from '@/lib/stripeSandboxRules';
@@ -12,6 +13,7 @@ export async function recordReviewEvent(config:{secret:string;allowed:string[]},
   if(chargeEvent&&!isId(object.payment_intent,'pi_'))return stripeJson({received:true,ignored:true});
   const intent=chargeEvent ? await stripeRequest(config.secret,'payment_intents/'+object.payment_intent+'?expand[]=latest_charge'):null;
   const metadata=record((intent??object).metadata);
+  if(metadata.rp_kind==='studio_submission')return recordStudioEvent(config,event,intent);
   if(metadata.rp_kind!=='music_review')return null;
   if(!isUUID(metadata.rp_review))return stripeJson({error:'Invalid review.'},400);
   const rows=await supabaseAdmin<ReviewCheckout[]>('rp_review_test_checkouts?id=eq.'+metadata.rp_review+'&limit=1');

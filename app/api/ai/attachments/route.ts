@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUserId } from '@/lib/supabaseUser';
 import { isPublicSupabaseKey } from '@/lib/publicSupabaseKey';
 import { resolveMembershipEntitlement } from '@/lib/membershipEntitlements';
-import { requiresProAudio, AI_UUID as UUID, attachmentValid, normalizedMime, ownedAttachmentPath, metadataMatches } from '@/lib/aiAttachments';
+import { requiredUploadTier, AI_UUID as UUID, attachmentValid, normalizedMime, ownedAttachmentPath, metadataMatches } from '@/lib/aiAttachments';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,13 +42,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Attachment path is outside your private conversation folder.' }, { status: 403 });
   }
 
-  if (requiresProAudio(contentType, size)) {
+  const minimum=requiredUploadTier(contentType,size);
+  if (minimum!=='free') {
     try {
-      if (!(await resolveMembershipEntitlement(userId)).isPro) {
-        return NextResponse.json({error:'Audio over 2 MiB requires an active Pro membership.'},{status:403});
+      const {tier}=await resolveMembershipEntitlement(userId);
+      if (!attachmentValid(fileName,contentType,size,tier)) {
+        return NextResponse.json({error:'This file requires '+(minimum==='pro'?'Pro':'Recommended or Pro')+' membership.'},{status:403});
       }
     } catch {
-      return NextResponse.json({error:'Could not verify Pro access. Try again later.'},{status:503});
+      return NextResponse.json({error:'Could not verify membership. Try again later.'},{status:503});
     }
   }
 

@@ -5,20 +5,22 @@
 'use client';
 import {COURSES} from '@/lib/academyCurriculum';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import Image from 'next/image';
 import {savedDestination} from '@/lib/aiShortcuts';
 import {preparePhoto} from '@/components/ai/preparePhoto';
+import {replyLines, type Citation} from '@/lib/aiReplyStream';
+import AnswerText from '@/components/ai/AnswerText';
 import VoiceRecorder from '@/components/ai/VoiceRecorder';
-import { normalizedMime, isMediaMime, attachmentValid } from '@/lib/aiAttachments';
+import { normalizedMime, isMediaMime, attachmentValid, MIB, FILE_LIMITS, MODEL_AUDIO_BYTES, voiceClock } from '@/lib/aiAttachments';
 import { type AnswerDepth, type ModelAccess } from '@/lib/aiModelAccess';
 
-type Message = { destination?:string; photoShared?: boolean; id: string; role: 'user' | 'assistant'; content: string; mode?: string; provider?: string; sources?: Array<{ title: string; course_code: string }> };
-type AttachedFile = { id: string; name: string; mimeType: string };
+type Message = { citations?:Citation[];partial?:boolean;destination?:string; photoShared?: boolean; id: string; role: 'user' | 'assistant'; content: string; mode?: string; provider?: string; sources?: Array<{ title: string; course_code: string }> };
+type AttachedFile = { id: string; name: string; mimeType: string; bytes:number };
 
 type AIProvider = { id: string; name: string; configured: boolean };
 type Conversation = {id:string;title:string;mode?:string};
-type SavedMessage = {id:string;role:'user'|'assistant';content:string;provider?:string;metadata?:{destination?:string;photoShared?:boolean;sources?:Array<{title:string;course_code:string}>}};
+type SavedMessage = {id:string;role:'user'|'assistant';content:string;provider?:string;metadata?:{citations?:Citation[];destination?:string;photoShared?:boolean;sources?:Array<{title:string;course_code:string}>}};
 const CAREER_PROMPT = 'Act as a career preparation coach. Ask me what kind of work I want and what skills I actually have. Suggest a realistic learning plan and interview practice. Do not invent qualifications, guarantee a job, or submit any application.';
 const SUGGESTIONS=[{label:'Career coach',prompt:CAREER_PROMPT},{label:'Research',prompt:'Help me plan research on a topic, with clear questions and sources to verify.'},{label:'Creative',prompt:'Help me draft an original creative campaign brief for Red Planet.'},{label:'Engineering',prompt:'Help me create a deployment acceptance checklist for a web application.'},{label:'Learning',prompt:'Explain the next steps in learning automation and AI engineering.'}];
 
@@ -27,6 +29,13 @@ const INITIAL_MESSAGES: Message[] = [{id:'m1',role:'assistant',content:"What wou
 export default function RedPlanetAIPage() {
   const [messages, setMessages] = useState<Message[]>(INITIAL_MESSAGES);
   const [input, setInput] = useState('');
+  const [webAvailable,setWebAvailable]=useState(false);
+  const [web,setWeb]=useState(false);
+  const [progress,setProgress]=useState('');
+  const [showLatest,setShowLatest]=useState(false);
+  const pending=useRef<AbortController|null>(null);
+  const follow=useRef(true);
+  const holdOpening=useRef(false);
   const [loading, setLoading] = useState(false);
   const [sessionReady, setSessionReady] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
@@ -59,10 +68,37 @@ export default function RedPlanetAIPage() {
   const inputRef=useRef<HTMLTextAreaElement>(null);
   const feedRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  function latest(){
+    holdOpening.current=false;
+    follow.current=true;
     const feed=feedRef.current;
-    if(feed)feed.scrollTo({top:feed.scrollHeight,behavior:'smooth'});
-  }, [messages, loading]);
+    if(feed)feed.scrollTop=feed.scrollHeight;
+    setShowLatest(false);
+  }
+  function trackReader(){
+    const feed=feedRef.current;
+    if(!feed)return;
+    follow.current=feed.scrollHeight-feed.scrollTop-feed.clientHeight<8;
+    setShowLatest(!follow.current);
+  }
+  useLayoutEffect(()=>{
+    // Follow new text only while the user is at the end. Stop at the start
+    // of a long answer so a fast reply can't scroll its opening off screen.
+    const feed=feedRef.current;
+    if(!feed||!follow.current)return;
+    const bubble=feed.lastElementChild?.querySelector<HTMLElement>('[data-message-role="assistant"]');
+    if(holdOpening.current&&bubble&&bubble.offsetHeight>feed.clientHeight){
+      const top=bubble.getBoundingClientRect().top-feed.getBoundingClientRect().top+feed.scrollTop;
+      feed.scrollTop=Math.max(0,top-12);
+      holdOpening.current=false;
+      follow.current=false;
+      requestAnimationFrame(trackReader);
+      return;
+    }
+    feed.scrollTop=feed.scrollHeight;
+  },[messages,loading,progress]);
+
+  useEffect(()=>()=>{pending.current?.abort();},[]);
 
   useEffect(() => {
     let active = true;
@@ -101,7 +137,8 @@ export default function RedPlanetAIPage() {
           }
         }
         if (providerResponse.ok) {
-          const providerData=await providerResponse.json() as {providers?:AIProvider[];modelModeAvailable?:boolean;mediaModeAvailable?:boolean;imageModeAvailable?:boolean;activeProvider?:string;usage?:ModelAccess};
+          const providerData=await providerResponse.json() as {webSearchAvailable?:boolean;providers?:AIProvider[];modelModeAvailable?:boolean;mediaModeAvailable?:boolean;imageModeAvailable?:boolean;activeProvider?:string;usage?:ModelAccess};
+          setWebAvailable(providerData.webSearchAvailable===true);
           setProviders(Array.isArray(providerData.providers)?providerData.providers:[]);
           setModelAvailable(providerData.modelModeAvailable===true);
           setMediaAvailable(providerData.mediaModeAvailable===true);
@@ -120,12 +157,13 @@ export default function RedPlanetAIPage() {
             const historyResponse = await fetch('/api/ai/conversations/' + latest.id + '/messages', { cache: 'no-store' });
             if (!active) return;
             if (historyResponse.ok) {
-              const history = await historyResponse.json() as { messages?: Array<{ id: string; role: 'user' | 'assistant'; content: string; provider?: string; metadata?: { destination?:string; photoShared?:boolean; sources?: Array<{ title: string; course_code: string }> } }> };
+              const history = await historyResponse.json() as { messages?: SavedMessage[] };
               const saved = Array.isArray(history.messages) ? history.messages.map((item) => ({
                 id: item.id,
                 role: item.role,
                 content: item.content,
                 provider: item.provider,
+                citations:item.metadata?.citations,
                 photoShared:item.metadata?.photoShared===true,
                 destination:item.metadata?.destination,
                 sources: item.metadata?.sources || [],
@@ -145,14 +183,17 @@ export default function RedPlanetAIPage() {
   }, []);
 
   const hasMedia=attachments.some(a=>isMediaMime(a.mimeType));
-  const pro=usage?.tier==='pro';
+  const tier=usage?.tier??'free';
+  const limits=FILE_LIMITS[tier];
+  const pro=tier==='pro';
   const providerName=providers.find(p=>p.id===activeProvider)?.name??'the connected model';
   const busy=loading||historyBusy||attachmentBusy;
   const locked=busy||voiceDraft;
-  const mediaBlocked=(hasMedia&&aiMode==='model'&&(!mediaAvailable||!mediaConsent))
+  const storageOnly=attachments.some(a=>a.mimeType.startsWith('audio/')&&a.bytes>MODEL_AUDIO_BYTES);
+  const mediaBlocked=(hasMedia&&aiMode==='model'&&(storageOnly||!mediaAvailable||!mediaConsent))
     ||Boolean(photo&&(!imageAvailable||!pro||aiMode!=='model'||!mediaConsent));
   const inputDisabled=!sessionReady||!authenticated||loading||historyBusy;
-  const noSend=inputDisabled||locked||(!input.trim()&&!attachments.length&&!photo)||mediaBlocked||(aiMode==='model'&&!modelAvailable);
+  const noSend=(web&&(!!photo||!!attachments.length||!webAvailable||!pro))||inputDisabled||locked||(!input.trim()&&!attachments.length&&!photo)||mediaBlocked||(aiMode==='model'&&!modelAvailable);
   const prompts=aiMode==='model'?SUGGESTIONS:[
     {label:'Solve an equation',prompt:'Solve 2x + 3 = 11'},
     {label:'Find a percentage',prompt:'What is 17% of 250?'},
@@ -187,10 +228,18 @@ export default function RedPlanetAIPage() {
 
   async function sendMessage() {
     const trimmed = input.trim() || (photo?'Describe the image and explain the most important details.':'') || (attachments.length ? (aiMode==='model'&&hasMedia ? 'Transcribe or describe the attached media and answer any question in it.' : 'Review the attached file.') : '');
-    if (!trimmed || noSend) return;
+    if (!trimmed || noSend || pending.current) return;
+    const abort=new AbortController();
+    pending.current=abort;
+    latest();
+    holdOpening.current=true;
+    const answerId=crypto.randomUUID();
+    let partial='';
+    setProgress(aiMode==='reference'?'Checking the library…':web?'Preparing web search…':'Preparing your answer…');
 
     const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: trimmed, photoShared:Boolean(photo) };
     const nextMessages = [...messages, userMsg];
+    const history=web?[userMsg]:nextMessages.filter(m=>m.id!=='m1').slice(-20);
     setMessages(nextMessages);
     setInput('');
     setLoading(true);
@@ -200,11 +249,32 @@ export default function RedPlanetAIPage() {
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({messages:nextMessages.filter(m=>m.id!=='m1').slice(-20).map(m=>({role:m.role,content:m.role==='user'?m.content.slice(0,8000):m.content.slice(0,20000)})),allowExternalLLM:aiMode==='model',allowMediaProcessing:mediaConsent&&aiMode==='model',mediaProvider:activeProvider,photo:photo?.split(',')[1],answerDepth:depth,conversationId,attachmentIds:attachments.map(item=>item.id)}),
+        headers: { 'Content-Type': 'application/json' },signal:abort.signal,
+        body: JSON.stringify({stream:aiMode==='model',webSearch:web&&aiMode==='model',messages:history.map(m=>({role:m.role,content:m.role==='user'?m.content.slice(0,8000):m.content.slice(0,20000)})),allowExternalLLM:aiMode==='model',allowMediaProcessing:mediaConsent&&aiMode==='model',mediaProvider:activeProvider,photo:photo?.split(',')[1],answerDepth:depth,conversationId,attachmentIds:attachments.map(item=>item.id)}),
       });
 
-      const data = await res.json();
+      let data;
+      if(res.ok&&res.body&&res.headers.get('content-type')?.includes('application/x-ndjson')){
+        for await(const line of replyLines(res.body)){
+          const event=JSON.parse(line);
+          if(event.event==='start'){
+            setConversationId(event.conversationId);setUsage(event.usage);
+            setProgress('Waiting for the model…');
+          }else if(event.event==='search'){
+            setProgress('Searching the web…');
+          }else if(event.event==='text'&&typeof event.text==='string'){
+            partial+=event.text;
+            const text=partial;
+            setProgress('');
+            setMessages([...nextMessages,{id:answerId,role:'assistant',content:text}]);
+          }else if(event.event==='done'){
+            data={...event,reply:partial};
+          }else throw Error('Stream interrupted');
+        }
+        if(!data||!partial)throw Error('Missing final response');
+      }else{
+        data=await res.json();
+      }
 
       if(typeof data.conversationId==='string')setConversationId(data.conversationId);
       if(data.usage)setUsage(data.usage);
@@ -215,16 +285,24 @@ export default function RedPlanetAIPage() {
         return;
       }
       if(typeof data.reply!=='string')throw new Error('Invalid assistant answer');
-      setNotice([data.saved===false?'This answer could not be completely saved; copy it if needed.':'',data.contextLimited?'Some earlier context or excerpts were shortened to fit your plan.':'',data.outputLimited?'The answer reached the output allowance. Ask a follow-up to continue.':''].filter(Boolean).join(' '));
+      setNotice([web&&!data.citations?.length?'No web citations were returned. Check the answer independently.':'',data.saved===false?'This answer could not be completely saved. Copy it if needed.':'',data.contextLimited?'Some earlier context or excerpts were shortened to fit your plan.':'',data.outputLimited?'The answer reached the output allowance. Ask a follow-up to continue.':''].filter(Boolean).join(' '));
       void refreshConversations();
-      setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: data.reply,destination:data.destination, mode: data.mode, provider: data.source, sources: Array.isArray(data.sources) ? data.sources : [] }]);
+      setMessages([...nextMessages, { id: answerId, role: 'assistant', content: data.reply,citations:data.citations,destination:data.destination, mode: data.mode, provider: data.source, sources: Array.isArray(data.sources) ? data.sources : [] }]);
       setAttachments([]);setPhoto(null);setMediaConsent(false);
       setAttachmentMessage('');
     } catch {
-      setMessages(messages);setInput(input);setMediaConsent(false);
-      setError('Connection interrupted. Check the saved chat before resending.');
+      if(partial){
+        setMessages([...nextMessages,{id:answerId,role:'assistant',content:partial,partial:true}]);
+        setAttachments([]);setPhoto(null);setAttachmentMessage('');
+      }else{
+        setMessages(messages);setInput(input);
+      }
+      setMediaConsent(false);
+      setError((abort.signal.aborted?'Stopped. ':'Connection interrupted. ')+'Check your saved chat before resending. Usage may still count.');
+      void refreshConversations();
     } finally {
-      setLoading(false);
+      pending.current=null;
+      setWeb(false);setProgress('');setLoading(false);
     }
   }
 
@@ -245,7 +323,7 @@ export default function RedPlanetAIPage() {
       const r=await fetch('/api/ai/conversations/'+encodeURIComponent(id)+'/messages',{cache:'no-store'});
       const d=await r.json() as {messages?:SavedMessage[];error?:string};
       if(!r.ok||!Array.isArray(d.messages))throw new Error(d.error||'Could not load conversation.');
-      setNavigationOpen(false);setConversationId(id);setMessages([...INITIAL_MESSAGES,...d.messages.map(m=>({...m,destination:m.metadata?.destination,photoShared:m.metadata?.photoShared===true,sources:m.metadata?.sources||[]}))]);setAiMode('reference');setAttachments([]);setPhoto(null);setMediaConsent(false);setAttachmentMessage('');setInput('');
+      latest();setWeb(false);setNavigationOpen(false);setConversationId(id);setMessages([...INITIAL_MESSAGES,...d.messages.map(m=>({...m,citations:m.metadata?.citations,destination:m.metadata?.destination,photoShared:m.metadata?.photoShared===true,sources:m.metadata?.sources||[]}))]);setAiMode('reference');setAttachments([]);setPhoto(null);setMediaConsent(false);setAttachmentMessage('');setInput('');
     }catch(cause){setError(cause instanceof Error?cause.message:'Could not load conversation.');}finally{setHistoryBusy(false);}
   }
   function exportConversation(){
@@ -255,7 +333,7 @@ export default function RedPlanetAIPage() {
   async function copyAnswer(content:string){try{await navigator.clipboard.writeText(content);setNotice('Answer copied.');}catch{setNotice('Clipboard is unavailable; select the answer text to copy.');}}
   function startNewConversation() {
     if(!authenticated||locked)return;
-    setNavigationOpen(false);setConversationId(null);setMessages(INITIAL_MESSAGES);setAttachments([]);setPhoto(null);setMediaConsent(false);
+    latest();setWeb(false);setNavigationOpen(false);setConversationId(null);setMessages(INITIAL_MESSAGES);setAttachments([]);setPhoto(null);setMediaConsent(false);
     setError(null);setInput('');setAttachmentMessage('');setNotice('');setAiMode('reference');inputRef.current?.focus();
   }
   function togglePin(id:string){
@@ -264,7 +342,7 @@ export default function RedPlanetAIPage() {
     try {localStorage.setItem('rp-ai-pins:'+accountId,JSON.stringify(next));setPinned(next);}catch{setNotice('Device pin storage is unavailable.');}
   }
   async function uploadAttachment(file: File) {
-    if (!authenticated || busy || photo || attachments.length>=3) return false;
+    if (!authenticated || busy || web || photo || attachments.length>=3) return false;
     setAttachmentBusy(true);
     setAttachmentMessage('Preparing private upload…');
     setError(null);
@@ -274,7 +352,7 @@ export default function RedPlanetAIPage() {
         txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown', csv: 'text/csv', json: 'application/json', mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',mp4:'video/mp4',webm:'video/webm',
       };
       const contentType = normalizedMime(file.type || inferredMime[extension] || '');
-      if (!attachmentValid(file.name,contentType,file.size,pro)) throw new Error('Choose text up to 10 MiB, audio up to '+(pro?'10':'2')+' MiB or video up to 6 MiB.');
+      if (!attachmentValid(file.name,contentType,file.size,tier)) throw new Error('Choose text up to '+limits.text/MIB+' MiB, audio up to '+limits.audio/MIB+' MiB or video up to 6 MiB.');
       if(isMediaMime(contentType)&&hasMedia)throw new Error('Attach one audio or video clip per message.');
       setMediaConsent(false);
       let activeConversationId = conversationId;
@@ -321,7 +399,7 @@ export default function RedPlanetAIPage() {
       const finalized = await finalizeResponse.json();
       if (!finalizeResponse.ok) throw new Error(finalized.error || 'Could not save attachment metadata.');
       const attachment = finalized.attachment as { id: string; original_filename: string; mime_type: string };
-      setAttachments((current) => [...current, { id: attachment.id, name: attachment.original_filename, mimeType: attachment.mime_type }].slice(-3));
+      setAttachments((current) => [...current, { id: attachment.id, name: attachment.original_filename, mimeType: attachment.mime_type,bytes:file.size }].slice(-3));
       setAttachmentMessage('Saved in your private files.');
       return true;
     } catch (cause) {
@@ -341,7 +419,7 @@ export default function RedPlanetAIPage() {
         <a href="/ai" className="text-lg font-bold">Red Planet <span className="text-marsRed">AI</span></a>
         <button type="button" disabled={!authenticated||locked} onClick={startNewConversation} className="mt-5 w-full rounded-xl bg-marsRed px-4 py-3 text-left font-semibold disabled:opacity-40">+ New chat</button>
         <nav className="mt-5 space-y-1 text-sm">
-          {[['Projects & research','/research'],['Knowledge & training','/academy'],['Career coach','/jobs'],['News & media','/news'],['TV / RNN','/tv'],['Automation desk','/automations']].map(([title,href])=><a key={href} href={href} className="block rounded-lg px-3 py-2 text-neutral-300 hover:bg-white/10">{title} ↗</a>)}
+          {[['Projects & research','/research'],['Knowledge & training','/academy'],['Teach AI','/career/ai-lab'],['Career coach','/jobs'],['News & media','/news'],['TV / RNN','/tv'],['Automation desk','/automations']].map(([title,href])=><a key={href} href={href} className="block rounded-lg px-3 py-2 text-neutral-300 hover:bg-white/10">{title} ↗</a>)}
         </nav>
         <div className="mt-6 border-t border-white/10 pt-4"><label className="text-xs font-bold text-neutral-400" htmlFor="chat-search">Saved conversations</label>
           <input id="chat-search" value={chatSearch} onChange={e=>setChatSearch(e.target.value)} className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 p-2 text-sm" placeholder="Search chats"/>
@@ -358,24 +436,28 @@ export default function RedPlanetAIPage() {
             <p className="mt-1 text-sm text-neutral-400">{!sessionReady?'Checking access…':!authenticated?'Sign in to start a conversation':aiMode==='model'?'General questions, writing, research and ideas':'Math, workspace shortcuts and Academy references'}</p>
           </div>
           <div className="flex items-center rounded-xl border border-white/10 bg-obsidian p-1 text-sm">
-            <button type="button" aria-pressed={aiMode==='reference'} disabled={busy||!!photo} onClick={()=>{setAiMode('reference');setMediaConsent(false);}} className={'rounded-lg px-3 py-2 disabled:opacity-40 '+(aiMode==='reference'?'bg-white/10':'')}>Quick answers</button>
+            <button type="button" aria-pressed={aiMode==='reference'} disabled={busy||!!photo} onClick={()=>{setAiMode('reference');setWeb(false);setMediaConsent(false);}} className={'rounded-lg px-3 py-2 disabled:opacity-40 '+(aiMode==='reference'?'bg-white/10':'')}>Quick answers</button>
             <button type="button" aria-pressed={aiMode==='model'} disabled={!modelAvailable||busy} onClick={()=>setAiMode('model')} className={'rounded-lg px-3 py-2 disabled:opacity-40 '+(aiMode==='model'?'bg-neonCyan/15 text-neonCyan':'')}>Ask anything</button>
           </div>
         </header>
         {authenticated&&<p className="text-xs leading-relaxed text-neutral-400">
-          {aiMode==='model'?'Sending shares your question, recent conversation, text excerpts and relevant references with '+providerName+'. Leave out secrets and sensitive details.':modelAvailable?'For general questions, choose Ask anything. It shares recent chat context with '+providerName+'.':'General questions need a connected model. You can still calculate, find a workspace or study Academy material.'}
+          {web?'Web search shares only this question with OpenAI and its search providers. Leave private information out. Files and chat history are excluded.':aiMode==='model'?'Sending shares your question, recent conversation, text excerpts and relevant references with '+providerName+'. Leave out secrets and sensitive details.':modelAvailable?'For general questions, choose Ask anything. It shares recent chat context with '+providerName+'.':'General questions need a connected model. You can still calculate, find a workspace or study Academy material.'}
         </p>}
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 p-3 text-xs text-neutral-400">
           <span>{usage?(usage.tier==='basic'?'Recommended':usage.tier==='pro'?'Pro':'Free')+' · '+Math.max(0,usage.dayLimit-usage.dayUsed)+' / '+usage.dayLimit+' requests left today':'Usage not verified'}</span>
           {modelAvailable&&<span>{providers.find(p=>p.id===activeProvider)?.name||'Model configured'}</span>}
+          {webAvailable&&pro&&aiMode==='model'&&<label className="flex items-center gap-2 text-neonCyan">
+            <input type="checkbox" checked={web} disabled={locked||(!web&&(!!photo||!!attachments.length))} onChange={e=>setWeb(e.target.checked)}/>
+            Web search · this question only
+          </label>}
           <label className="sm:ml-auto">Answer style <select value={depth} disabled={loading||aiMode!=='model'} onChange={e=>setDepth(e.target.value as AnswerDepth)} className="rounded-lg border border-white/10 bg-obsidian p-2 text-white"><option value="concise">Concise</option><option value="balanced">Balanced</option><option value="detailed">Detailed</option></select></label>
           <button type="button" disabled={messages.length<2||loading||historyBusy} onClick={exportConversation} className="rounded-lg border border-white/10 px-3 py-2 disabled:opacity-40">Export</button>
         </div>
         {notice&&<p role="status" className="text-xs text-neonCyan">{notice}</p>}
-        <div className="rounded-3xl border border-white/10 overflow-hidden flex flex-col bg-[#10121b] h-[min(790px,75dvh)] min-h-[550px]">
+        <div className="rounded-3xl border border-white/10 overflow-hidden flex flex-col bg-[#10121b] h-[min(840px,78dvh)] min-h-[390px]">
           
           {/* Chat Feed */}
-          <div ref={feedRef} role="log" aria-live="polite" aria-label="Conversation" className="min-h-32 flex-1 overflow-y-auto px-4 py-5 sm:px-8 space-y-6">
+          <div ref={feedRef} onScroll={trackReader} role="log" aria-busy={loading} aria-live="polite" aria-label="Conversation" className="min-h-32 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] px-4 py-5 sm:px-8 space-y-6">
             {messages.length===1&&<div className="mx-auto flex min-h-full max-w-xl flex-col items-center justify-center gap-4 text-center">
               <svg width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true">
                 <defs><radialGradient id="planet" cx="30%" cy="25%" r="78%"><stop stopColor="#ff8657"/><stop offset=".6" stopColor="#de3118"/><stop offset="1" stopColor="#671632"/></radialGradient></defs>
@@ -401,7 +483,8 @@ export default function RedPlanetAIPage() {
                     </div>
                   )}
                   {m.role==='user'&&m.photoShared&&<p className="mb-2 text-xs text-neutral-300">Image question · image excluded from history</p>}
-                  <div className="whitespace-pre-wrap break-words">{m.content}</div>
+                  <AnswerText content={m.content} citations={m.citations}/>
+                  {m.partial&&<p className="mt-2 text-xs text-amber-200">Partial reply · copy it before leaving this chat</p>}
                   {m.role==='user'&&<button type="button" disabled={locked} onClick={()=>prefill(m.content)} className="mt-2 text-xs text-neutral-300 hover:underline">Edit as a new question</button>}
                   {m.role==='assistant'&&savedDestination(m.destination)&&<a href={savedDestination(m.destination)?.path} className="mt-3 block w-fit rounded-lg bg-neonCyan/10 px-3 py-2 text-sm text-neonCyan">Open {savedDestination(m.destination)?.label} ↗</a>}
                   {m.role==='assistant'&&m.id!=='m1'&&<button type="button" onClick={()=>void copyAnswer(m.content)} className="mt-3 rounded-md border border-white/10 px-2 py-1 text-[10px] text-neutral-300 hover:text-white">Copy answer</button>}
@@ -430,10 +513,10 @@ export default function RedPlanetAIPage() {
               </div>
             ))}
 
-            {loading && (
+            {loading&&progress && (
               <div className="flex justify-start">
                 <div className="bg-obsidian border border-white/10 rounded-2xl px-5 py-4 text-sm text-neutral-400 flex items-center gap-2">
-                  <span className="text-neonCyan">Preparing your answer…</span>
+                  <span className="text-neonCyan" role="status">{progress}</span>
                   <span className="inline-flex gap-1">
                     <span className="animate-pulse text-marsRed">●</span>
                     <span className="animate-pulse [animation-delay:150ms] text-marsRed">●</span>
@@ -444,7 +527,8 @@ export default function RedPlanetAIPage() {
             )}
 
           </div>
-          <div className="max-h-[45%] overflow-y-auto border-t border-white/10 px-4 py-3 bg-obsidian/90">
+          {showLatest&&<button type="button" onClick={latest} className="mx-auto mb-2 rounded-full border border-white/20 bg-black/70 px-4 py-1.5 text-xs text-white hover:border-neonCyan">↓ Latest reply</button>}
+          <div className="max-h-[40%] overflow-y-auto border-t border-white/10 px-4 py-3 bg-obsidian/90">
             {error&&<p role="alert" className="mb-2 text-xs text-red-300">{error}</p>}
             <div className="flex flex-wrap items-center gap-2">
               <input ref={filePicker} type="file" accept=".txt,.md,.markdown,.csv,.json,.mp3,.wav,.m4a,.mp4,.webm" className="hidden" onChange={event=>{
@@ -453,7 +537,7 @@ export default function RedPlanetAIPage() {
               <input ref={photoPicker} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={event=>{
                 const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void attachPhoto(file);
               }}/>
-              {!voiceDraft&&!photo&&<>
+              {!web&&!voiceDraft&&!photo&&<>
                 <button type="button" disabled={!authenticated||locked||attachments.length>=3} onClick={()=>filePicker.current?.click()} className="rounded-lg border border-white/15 px-3 py-2 text-xs hover:bg-white/5 disabled:opacity-40">
                   {attachmentBusy?'Preparing…':'+ Attach file'}
                 </button>
@@ -463,7 +547,7 @@ export default function RedPlanetAIPage() {
                 }} className="rounded-lg border border-white/15 px-3 py-2 text-xs hover:bg-white/5 disabled:opacity-40">+ Image</button>
                 :<a href="/membership" className="rounded-lg border border-white/15 px-3 py-2 text-xs hover:bg-white/5">Image <span className="ml-1 text-neonCyan">Pro</span></a>}
               </>}
-              {!photo&&<VoiceRecorder disabled={!authenticated||busy||hasMedia||attachments.length>=3} pro={pro} onAttach={uploadAttachment} onDraftChange={setVoiceDraft}/>}
+              {!web&&!photo&&<VoiceRecorder disabled={!authenticated||busy||hasMedia||attachments.length>=3} tier={tier} onAttach={uploadAttachment} onDraftChange={setVoiceDraft}/>}
               {attachments.map(item=><button type="button" key={item.id} disabled={busy} aria-label={'Remove '+item.name+' from next question'}
                 onClick={()=>{setAttachments(a=>a.filter(v=>v.id!==item.id));setMediaConsent(false);setAttachmentMessage('');}} className="max-w-[220px] truncate rounded-lg bg-white/5 px-2 py-1 text-xs text-neutral-300">{item.name} ×</button>)}
               {attachmentMessage&&<span role="status" className="text-xs text-neonCyan">{attachmentMessage}</span>}
@@ -474,7 +558,7 @@ export default function RedPlanetAIPage() {
               </>}
             </div>
             {(photo||hasMedia)&&<div className="mt-3 text-xs text-neutral-300">
-              {aiMode==='reference'?(photo?<button type="button" disabled={busy} onClick={()=>setAiMode('model')} className="text-neonCyan underline">Choose Ask anything to share with {providerName}</button>
+              {storageOnly?'Audio over 12 MiB can be saved in Quick answers. For model analysis, use a smaller clip.':aiMode==='reference'?(photo?<button type="button" disabled={busy} onClick={()=>setAiMode('model')} className="text-neonCyan underline">Choose Ask anything to share with {providerName}</button>
                 :mediaAvailable?<button type="button" disabled={busy} onClick={()=>setAiMode('model')} className="text-neonCyan underline">Choose Ask anything to analyze this clip with {providerName}</button>:'Quick answers only saves the file. Audio and video analysis are unavailable.')
               :(photo?imageAvailable&&pro:mediaAvailable)?<label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" disabled={busy} checked={mediaConsent} onChange={e=>setMediaConsent(e.target.checked)}/> Share this {photo?'image':'clip'} with {providerName} for this question. Personal details in media cannot be automatically removed.</label>
               :'Analysis is unavailable for this media. Remove it before sending.'}
@@ -490,7 +574,7 @@ export default function RedPlanetAIPage() {
               onKeyDown={handleKeyDown}
               onPaste={e=>{
                 const pasted=Array.from(e.clipboardData.files).find(item=>item.type.startsWith('image/'));
-                if(pasted){e.preventDefault();void attachPhoto(pasted);}
+                if(pasted){e.preventDefault();if(!web)void attachPhoto(pasted);}
               }}
               maxLength={8000}
               disabled={!sessionReady || !authenticated || loading || historyBusy}
@@ -500,11 +584,11 @@ export default function RedPlanetAIPage() {
             />
             <button
               type="button"
-              onClick={sendMessage}
-              disabled={noSend}
+              onClick={loading?()=>pending.current?.abort():sendMessage}
+              disabled={!loading&&noSend}
               className="bg-neonCyan hover:bg-neonCyan/80 disabled:opacity-40 disabled:cursor-not-allowed text-deepSpace font-bold px-4 sm:px-6 py-4 rounded-2xl text-xs uppercase tracking-wider transition-all shadow-cyan"
             >
-              Send
+              {loading?'Stop':'Send'}
             </button>
           </div>
         </div>
@@ -514,9 +598,9 @@ export default function RedPlanetAIPage() {
         <div className="rounded-xl border border-white/10 p-4">
           <button type="button" className="text-sm font-semibold" aria-expanded={libraryOpen} onClick={()=>setLibraryOpen(v=>!v)}>Voice, files & research {libraryOpen?'−':'+'}</button>
           {libraryOpen&&<div className="mt-3 space-y-2 text-sm text-neutral-400">
-            <p>Record up to two minutes, or ten on Pro. Attach up to three private files including one audio or video clip. Text files can be up to 10 MiB, audio 2 MiB (10 on Pro) and video 6 MiB. Removing a file from your question leaves it in private storage.</p>
+            <p>Record up to {voiceClock(limits.voice)}. Attach up to three private files including one audio or video clip. Your limits per file are {limits.text/MIB} MiB for text, {limits.audio/MIB} MiB for audio and 6 MiB for video. Analysis uses relevant excerpts from TXT, Markdown, JSON or CSV files and accepts up to 12 MiB of audio. Removing a file from your question leaves it in private storage.</p>
             <p>On Pro, attach or paste one JPEG, PNG or WebP image up to 12 MiB. Your browser makes a smaller copy before sharing. The image stays out of your saved chat, but the question and reply are saved.</p>
-            <p>Analyzing media requires a compatible model and your permission. Video analysis covers up to the first 30 seconds. Calls and live web search are unavailable.</p>
+            <p>Analyzing media requires a compatible model and your permission. Video analysis covers up to the first 30 seconds. {webAvailable?'Enable web search for one standalone text question at a time.':'Live web search is unavailable on this account.'}</p>
             <p><a href="/research" className="text-neonCyan underline">Open research projects</a> · <a href="/membership" className="text-neonCyan underline">Compare plans</a></p>
           </div>}
         </div>
