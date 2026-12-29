@@ -49,9 +49,9 @@ export function parseOrder(raw:unknown,user:string){
     notes:text(o.notes,3000),disclosure:text(o.disclosure,1200),ai:o.ai,rights:true,downloads:o.downloads};
 }
 export type Manifest=ReturnType<typeof parseOrder>;
-export type StudioOrder={id:string;user_id:string;pack:Pack;cents:number;status:string;session_id:string|null;created_at:string};
+export type StudioOrder={advance?:boolean;redeemed_by?:string|null;id:string;user_id:string;pack:Pack;cents:number;status:string;session_id:string|null;created_at:string};
 export function studioMeta(o:StudioOrder){
-  return {rp_kind:'studio_submission',rp_order:o.id,rp_user:o.user_id,rp_pack:o.pack};
+  return {rp_kind:'studio_submission',rp_order:o.id,rp_user:o.user_id,rp_pack:o.pack,...(o.advance?{rp_credit:'yes'}:{})};
 }
 type Row=Record<string,unknown>;
 function matches(raw:unknown,o:StudioOrder) {

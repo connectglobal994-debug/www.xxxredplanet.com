@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { consumeProvider, webAvailable } from '@/lib/aiReplyStream';
 import { destinationForQuestion } from '@/lib/aiShortcuts';
 import { solveMathQuestion } from '@/lib/aiMath';
-import { RED_PLANET_SYSTEM_PROMPT } from '@/lib/redPlanetKnowledge';
+import { RED_PLANET_SYSTEM_PROMPT, STUDIO_PRICING } from '@/lib/redPlanetKnowledge';
 import { getAuthenticatedUserId } from '@/lib/supabaseUser';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '@/lib/supabaseAdmin';
 import { modelConfig, parseAccess, validatedReservation, answerDepth, outputCap, validatedMessages, fitModelContext, extractOpenAI, safeExternalText } from '@/lib/aiModelAccess';
@@ -189,7 +189,7 @@ async function matchingKnowledge(request:NextRequest,query:string):Promise<Knowl
   const search=knowledgeSearch(query);if(!search)return [];
   const params=new URLSearchParams({
     select:'title,body,source_name,source_url',
-    status:'eq.published',search_vector:'websearch(english).'+search,
+    status:'eq.published',search_vector:'wfts(english).'+search,
     order:'updated_at.desc,id.asc',limit:'24',
   });
   // RLS and explicit publication scope still apply. Never retrieve drafts.
@@ -202,6 +202,17 @@ async function matchingAcademy(request:NextRequest,query:string):Promise<Trainin
     or:search,order:'created_at.desc,id.asc',limit:'24',
   });
   return rankReferences(await userRest<TrainingReference[]>(request,'rp_training_materials?'+params.toString()),query,3);
+}
+function quickGuide(query:string){
+  if(/^(hi|hello|hey|good (morning|afternoon|evening)|what can you do|who are you)( red planet( ai)?)?[?!. ]*$/i.test(query)){
+    return {path:undefined,reply:'Hello! In Quick answers I can find published passages, do calculations and help you navigate Red Planet. Try asking how much it costs to submit an album.'};
+  }
+  if(/\b(album|albums|song|songs|music|single|track|tracks)\b/i.test(query)&&
+      /\b(fees?|pay|payment|paying|prepay|costs?|prices?|pricing|how much)\b/i.test(query)&&
+      /\b(submit|submitting|submission|upload|release|studio|prepay|red planet)\b/i.test(query)){
+    return {path:'/music/submit',reply:STUDIO_PRICING};
+  }
+  return destinationForQuestion(query);
 }
 async function retrieveOfflineTraining(
   request:NextRequest,
@@ -219,8 +230,10 @@ async function retrieveOfflineTraining(
   const sources=rows.map(r=>({title:r.title,course_code:r.course_code}));
   const limited=results.some(r=>r.status==='rejected')?'\n\nOne reference collection is currently unavailable; results may be incomplete.':'';
   if(!rows.length)return{answer:'I could not find relevant approved material. Try a different term or choose Ask anything if a live model is available.'+limited,sources:[]};
-  const excerpts=rows.map(r=>'## '+r.title+' ('+r.course_code+')\n'+referenceExcerpt(r.body.trim(),query,2200));
-  return{answer:'Relevant approved Red Planet references:\n\n'+excerpts.join('\n\n---\n\n')+limited+'\n\nThese are retrieved excerpts, not a live model-generated explanation.',sources};
+  // Keep each result short enough to read aloud. Copy the matched passage
+  // verbatim so the response cannot invent an answer missing from the source.
+  const excerpts=rows.map(r=>'From '+r.title+'\n'+referenceExcerpt(r.body.trim(),query,580));
+  return{answer:excerpts.join('\n\n')+limited,sources};
 }
 async function retrieveApprovedKnowledge(request:NextRequest,query:string){
   try{
@@ -260,6 +273,8 @@ export async function POST(req: NextRequest) {
   const messages=incoming.map(m=>({...m,content:safeExternalText(m.content)}));
   const last=messages.at(-1)!.content;
   const config=mode==='model'?modelConfig(process.env):null;
+  if(config&&body.modelProvider!==undefined&&config.provider!==body.modelProvider)
+    return json({error:'Your model provider changed. Reload and choose Ask anything to approve the new provider.'},409);
   if(mode==='model'&&(!config||!hasSupabaseAdminConfig()))return json({error:'Live model answers are paused or the provider and usage guard have not been approved. Quick answers are available.',status:'AI_NOT_READY'},503);
   let access=null;
   if(config){
@@ -301,7 +316,7 @@ export async function POST(req: NextRequest) {
         const saved=await persistChatMessage(req,userId,conversationId,'assistant',math.reply,'deterministic_math');
         return json({reply:math.reply,conversationId,source:'deterministic_math',mode:'math',sources:[],saved:userSaved&&saved});
       }
-      const shortcut=attachmentIds.length===0?destinationForQuestion(last):null;
+      const shortcut=attachmentIds.length===0?quickGuide(last):null;
       if(shortcut){
         const saved=await persistChatMessage(req,userId,conversationId,'assistant',shortcut.reply,'workspace_guide',{destination:shortcut.path});
         return json({reply:shortcut.reply,conversationId,destination:shortcut.path,source:'workspace_guide',mode:'guide',saved:userSaved&&saved});

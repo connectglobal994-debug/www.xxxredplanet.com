@@ -1,5 +1,5 @@
 import StudioPricing from '@/components/StudioPricing';
-import StripeTestButton from '@/components/billing/StripeTestButton';
+import StripeTestButton,{MembershipBillingProvider,MembershipBillingStatus} from '@/components/billing/StripeTestButton';
 import {PLAN_LIMITS} from '@/lib/aiModelAccess';
 import {MEMBERSHIP_PLANS} from '@/supabase/functions/_shared/membership-catalog';
 
@@ -9,7 +9,9 @@ export default function MembershipPage() {
       <h1 className="text-4xl font-black tracking-tight sm:text-5xl">Your RED PLANET membership</h1>
       <p className="mt-4 text-neutral-400">One account for AI, creative tools, media, learning and collaboration.</p>
     </header>
-    <section aria-label="Membership plans" className="grid gap-5 md:grid-cols-3">
+    <MembershipBillingProvider>
+    <div className="mb-6"><MembershipBillingStatus/></div>
+    <section id="plans" aria-label="Membership plans" className="grid gap-5 md:grid-cols-3">
       {MEMBERSHIP_PLANS.map(p=><article key={p.code} className={'flex flex-col rounded-2xl border p-7 '+(p.tier==='basic'?'border-neonCyan/50 bg-neonCyan/[0.045]':'border-white/10 bg-white/[0.025]')}>
         <h2 className="text-xl font-bold">{p.label}</h2>
         <p className="mt-5 text-5xl font-black">${p.amount_minor/100}<span className="ml-2 text-sm font-normal text-neutral-400">USD / month</span></p>
@@ -24,6 +26,7 @@ export default function MembershipPage() {
         {p.tier==='free'?<a href="/account" className="rounded-xl bg-marsRed px-4 py-3 text-center font-bold">Get started</a>:<div className="space-y-3"><StripeTestButton plan={p.code}/><a href={'mailto:redplanetcodes@gmail.com?subject='+encodeURIComponent('Red Planet '+p.label+' membership enquiry')+'&body='+encodeURIComponent('Hello Red Planet, I would like to enquire about the '+p.label+' membership at $'+p.amount_minor/100+' per month.')} className="block rounded-xl border border-neonCyan/40 px-4 py-3 text-center text-sm font-semibold text-neonCyan hover:bg-neonCyan/10">Enquire about {p.label}</a></div>}
       </article>)}
     </section>
+    </MembershipBillingProvider>
     <StudioPricing />
     <section className="mt-8 rounded-2xl border border-white/10 p-6 text-sm leading-6 text-neutral-300">
       <h2 className="text-lg font-bold text-white">Availability and billing</h2><p className="mt-2">Prices include applicable tax. You can join free today. Paid memberships are open for enquiries only. Sending an enquiry does not start a subscription.</p>

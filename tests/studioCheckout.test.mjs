@@ -42,7 +42,15 @@ function pretend(t,pack='album',cents=1000){
     }
     if(hostname==='jizyoxviuaegmihezaih.supabase.co'){
       if(pathname==='/auth/v1/user')return Response.json({id:user});
+      if(pathname==='/rest/v1/rpc/rp_studio_advance'){
+        const body=JSON.parse(options.body);
+        assert.deepEqual(body,{p_pack:pack,p_user:user});
+        order.advance=true;session.metadata=studioMeta(order);intent.metadata=session.metadata;
+        return Response.json(id);
+      }
       if(pathname==='/rest/v1/rp_studio_orders'){
+        if(db.draft&&searchParams.get('id')==='eq.'+db.draft.id)return Response.json([db.draft]);
+        if(searchParams.get('advance')==='eq.true')return Response.json(order.advance&&!order.redeemed_by&&order.status==='test_paid'?[order]:[]);
         if(searchParams.get('id')!=='eq.'+id||searchParams.get('user_id')!=='eq.'+order.user_id)return Response.json([]);
         if(options.method==='PATCH'){
           if(db.loseRace)order.status='rehearsal';
@@ -54,6 +62,8 @@ function pretend(t,pack='album',cents=1000){
       if(pathname==='/rest/v1/rpc/rp_finish_studio'){
         const record=JSON.parse(options.body);
         if(rpc.some(e=>e.p_event===record.p_event))return Response.json(false);
+        if(record.p_state==='redeem')order.redeemed_by=record.p_order;
+        else order.status=record.p_state;
         rpc.push(record);
         return Response.json(true);
       }
@@ -153,4 +163,58 @@ test('production config cannot authorize the studio checkout or webhook',async t
   }finally{
     process.env.VERCEL_ENV='preview';
   }
+});
+
+test('a browser return cannot grant payment, and server verification reads the stored checkout and charge',async t=>{
+  const {rpc,session,intent}=pretend(t);
+  assert.equal((await post({verify:id,paid:true})).status,400);
+  assert.equal((await post({verify:id})).status,409);
+  await post();
+  assert.equal((await (await post({verify:id})).json()).state,'checkout');
+  assert.equal(rpc.length,0);
+  session.status='complete';session.payment_status='paid';
+  intent.latest_charge.amount=1;
+  assert.equal((await post({verify:id})).status,409);
+  assert.equal(rpc.length,0);
+  intent.latest_charge.amount=1000;
+  assert.deepEqual(await (await post({verify:id})).json(),{state:'test_paid',advance:false});
+  assert.equal((await post({verify:id})).status,200);
+  assert.equal(rpc.length,1);
+  assert.equal(rpc[0].p_user,user);
+  assert.equal(rpc[0].p_session,sid);
+});
+
+test('a prepaid album stays account-bound, requires verification, and replaces a second checkout',async t=>{
+  const {db,session,order,rpc,creates}=pretend(t);
+  const draft='33333333-3333-4333-8333-333333333333';
+  db.draft={...order,id:draft};
+  assert.equal((await post({advance:'album',cents:1})).status,400);
+  assert.equal((await post({advance:'bogus'})).status,400);
+  const r=await post({advance:'album'});
+  assert.equal((await r.json()).url,redirect);
+  assert.equal(creates[0].body.get('metadata[rp_credit]'),'yes');
+  assert.equal((await post({redeem:draft})).status,409);
+  session.status='complete';session.payment_status='paid';
+  assert.deepEqual(await (await post({verify:id})).json(),{state:'test_paid',advance:true});
+  assert.equal((await post({id:draft})).status,409);
+  db.draft.pack='single';db.draft.cents=500;
+  assert.equal((await post({redeem:draft})).status,409);
+  db.draft.pack='album';db.draft.cents=1000;
+  assert.deepEqual(await (await post({redeem:draft})).json(),{submitted:true,usedCredit:true});
+  assert.equal((await post({redeem:draft})).status,409);
+  assert.equal(creates.length,1);
+  assert.deepEqual(rpc.map(e=>e.p_state),['test_paid','redeem']);
+  assert.equal(rpc[1].p_event,'credit_'+id);
+});
+
+test('refund before redemption blocks usage even when the webhook has not arrived',async t=>{
+  const {db,session,order,rpc,intent}=pretend(t);
+  const draft='33333333-3333-4333-8333-333333333333';
+  db.draft={...order,id:draft};
+  await post({advance:'album'});
+  session.status='complete';session.payment_status='paid';
+  await post({verify:id});
+  intent.latest_charge.amount_refunded=1000;
+  assert.equal((await post({redeem:draft})).status,409);
+  assert.deepEqual(rpc.map(e=>e.p_state),['test_paid','refunded']);
 });

@@ -15,5 +15,10 @@ export async function GET(request:NextRequest){
   try{
     if(hasSupabaseAdminConfig())usage=parseAccess(await supabaseAdmin<unknown>('rpc/rp_ai_model_access',{method:'POST',body:JSON.stringify({p_user_id:userId}),signal:AbortSignal.timeout(8000)}));
   }catch{ /* Storage and privileges must be verified before paid usage is possible. */ }
-  return NextResponse.json({webSearchAvailable:webAvailable(config?.provider,usage?.tier,process.env.RP_AI_WEB_SEARCH_ENABLED),providers:providerInventory(process.env),activeProvider:config?.provider??null,modelModeAvailable:Boolean(config&&usage),imageModeAvailable:imageProcessingAllowed(config?.provider,process.env.RP_AI_MULTIMODAL_ENABLED,true,usage?.tier),mediaModeAvailable:Boolean(usage&&mediaProcessingAllowed(config?.provider,process.env.RP_AI_MULTIMODAL_ENABLED,true)),usage,defaultMode:'reference',releaseState:!config?'paused':!usage?'usage_control_unavailable':'configured'}, {headers});
+  const modelNotice=process.env.RP_AI_MODEL_ENABLED!=='true'
+    ?'Live AI is switched off on this site. Buying a plan will not turn it on.'
+    :!config?'The site needs a model provider and a daily request limit before live AI can start.'
+    :!usage?'We could not verify your account limits. Refresh to check access before upgrading.'
+    :'';
+  return NextResponse.json({modelNotice,webSearchAvailable:webAvailable(config?.provider,usage?.tier,process.env.RP_AI_WEB_SEARCH_ENABLED),providers:providerInventory(process.env),activeProvider:config?.provider??null,modelModeAvailable:Boolean(config&&usage),imageModeAvailable:imageProcessingAllowed(config?.provider,process.env.RP_AI_MULTIMODAL_ENABLED,true,usage?.tier),mediaModeAvailable:Boolean(usage&&mediaProcessingAllowed(config?.provider,process.env.RP_AI_MULTIMODAL_ENABLED,true)),usage,defaultMode:'reference',releaseState:!config?'paused':!usage?'usage_control_unavailable':'configured'}, {headers});
 }

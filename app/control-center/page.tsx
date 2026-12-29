@@ -195,8 +195,8 @@ export default function ControlCenterPage() {
             {identity.isAdministrator && (
               <Link href="/admin/ai-knowledge" className="rounded-2xl border border-white/10 bg-white/[0.025] p-5 transition hover:border-neonCyan/50">
                 <p className="text-sm font-semibold">AI Training & Knowledge Center</p>
-                <p className="mt-2 text-xs leading-5 text-neutral-400">Import and review learning resources, approved knowledge documents and searchable sections</p>
-                <span className="mt-4 inline-flex text-[10px] uppercase tracking-wider text-neonCyan">Open library ↗</span>
+                <p className="mt-2 text-xs leading-5 text-neutral-400">Add a statement, message, PDF or Word document. Review private drafts before making them available to the assistant.</p>
+                <span className="mt-4 inline-flex text-[10px] uppercase tracking-wider text-neonCyan">Add or review knowledge ↗</span>
               </Link>
             )}
           </div>

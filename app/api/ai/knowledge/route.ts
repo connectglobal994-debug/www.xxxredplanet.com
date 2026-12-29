@@ -27,7 +27,7 @@ export async function GET(request:NextRequest){
     if(batch)params.set('tags',batchFilter(batch));
   }else {
     const state=search.get('status');if(state&&['draft','published','archived'].includes(state))params.set('status','eq.'+state);
-    const q=knowledgeSearch(search.get('q')??'');if(q)params.set('search_vector','websearch(english).'+q);
+    const q=knowledgeSearch(search.get('q')??'');if(q)params.set('search_vector','wfts(english).'+q);
   }
   try{
     const rows=await supabaseAdmin<Record<string,unknown>[]>('rp_ai_knowledge?'+params.toString(),{signal:AbortSignal.timeout(10000)});

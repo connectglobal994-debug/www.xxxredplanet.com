@@ -2,16 +2,15 @@
 
 import Link from 'next/link';
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {PACKS,packs,type Pack} from '@/lib/studioOrder';
+import {studioBilling,availableCredit,type StudioLibrary as Library} from '@/components/billing/StudioBilling';
+import {PACKS,packs,studioId,type Pack} from '@/lib/studioOrder';
 import {musicExtension,musicMime,MUSIC_AUDIO_MAX,MUSIC_ARTWORK_MAX} from '@/lib/musicFormats';
 import MusicReviewCheckout from '@/components/billing/MusicReviewCheckout';
 import styles from './studio.module.css';
 
 type Song={id:string;file:File;title:string};
 type Album={id:string;title:string;tracks:Song[];cover:File|null};
-type Draft={id:string;titles:string[];songs:number;pack:Pack;cents:number;status:string};
 type Entry={id:string;title:string;status:string;review_notes:string|null};
-type Library={artist:string|null;orders:Draft[];checkout:boolean};
 const money=(n:number)=>'$'+n/100;
 const newAlbum=():Album=>({id:crypto.randomUUID(),title:'',tracks:[],cover:null});
 const labels:Record<string,string>={draft:'Private draft',rehearsal:'Sent to test review · no charge',
@@ -68,7 +67,16 @@ export default function MusicSubmissionPage(){
     };
     const start=async()=>{
       setAlbums([newAlbum(),newAlbum()]);choose();
-      if(new URLSearchParams(location.search).has('studio'))setNote('Check the order status below. Stripe verifies payment separately.');
+      const params=new URLSearchParams(location.search),id=params.get('order');
+      if(params.get('studio')==='cancelled')setNote('Checkout cancelled. Resume it later in Studio orders.');
+      if(params.get('studio')==='returned'&&studioId(id)){
+        setNote('Checking payment with Stripe…');
+        try{
+          const session=await request('/api/account/session');
+          if(session.authenticated)setNote(await studioBilling({verify:id}));
+          else setNote('Sign in to the account used at checkout, then choose Check payment.');
+        }catch(e){setNote('');setError(e instanceof Error?e.message:'Could not verify your payment.');}
+      }
       try{await refresh();}catch{setState('error');}
     };
     void start();
@@ -138,7 +146,7 @@ export default function MusicSubmissionPage(){
       if(!r.ok)throw Error('Some private files could not be cleared. Please check with Studio support.');
     }
   }
-  async function save(){
+  async function save(submit:boolean){
     const fields=retryDetails.current??new FormData(form.current!);
     const val=(k:string)=>String(fields.get(k)??'').trim();
     if(!fields.has('rights')||selected.some(a=>!a.tracks.length||a.tracks.some(t=>!t.title.trim())||(pack!=='single'&&!a.title.trim())))
@@ -164,22 +172,28 @@ export default function MusicSubmissionPage(){
     const saved=await request(endpoint,{id:batch.current,pack,albums:contents,artist:val('artist'),genre:val('genre'),date:val('date'),
       notes:val('notes'),disclosure:val('disclosure'),ai:fields.has('ai'),rights:true,downloads:pack!=='single'&&fields.has('downloads')});
     if(saved.id!==batch.current||saved.cents!==plan.cents)throw Error('Refresh and check the saved order before continuing.');
-    clear();setNote('Draft saved. Choose Send to test review below to complete a submission without a charge.');
+    clear();setNote('Private draft saved. You can return to Studio orders at any time.');
     await refresh();
     message.current?.scrollIntoView({block:'center'});
+    if(submit)await order(saved.id,availableCredit(library,pack)?'redeem':'checkout');
   }
-  async function order(id:string,action:'discard'|'checkout'|'rehearse'){
-    if(action==='checkout'){
-      const result=await request('/api/billing/stripe/studio',{id});
-      if(result.testMode!==true||new URL(result.url).origin!=='https://checkout.stripe.com')throw Error('Checkout unavailable.');
-      location.assign(result.url);return;
+  async function order(id:string,action:'discard'|'checkout'|'verify'|'redeem'){
+    if(action==='discard'){
+      if(!window.confirm('Discard this private draft and its uploaded files?'))return;
+      const r=await request(endpoint,{action,id});
+      await refresh();
+      if(batch.current===id)clear();
+      await clean(r.paths);setNote('Private draft removed.');
+      return;
     }
-    if(action==='discard'&&!window.confirm('Discard this private draft and its uploaded files?'))return;
-    const r=await request(endpoint,{action,id});
-    await refresh();
-    if(action==='discard'){if(batch.current===id)clear();await clean(r.paths);setNote('Private draft removed.');}
-    else if(r.submitted)setNote('Sent to the test review desk. No charge. Your music is still private.');
+    setNote(action==='checkout'?'Opening Stripe test checkout…':'Checking your payment…');
+    try{
+      setNote(await studioBilling(action==='checkout'?{id}:action==='redeem'?{redeem:id}:{verify:id}));
+      message.current?.scrollIntoView({block:'center'});
+    }finally{await refresh();}
   }
+  const credit=availableCredit(library,pack);
+  const reserved=library.orders.some(o=>o.advance&&!o.used&&o.pack===pack&&['draft','checkout','pending'].includes(o.status));
   return <main className={styles.root}><div className={styles.inner}>
     <nav><Link href="/music">← Music Studio</Link><Link href="/membership">Pricing</Link></nav>
     <header><span>RED PLANET &nbsp; / &nbsp; ARTIST STUDIO</span><h1>Build your release<span>.</span></h1>
@@ -200,14 +214,25 @@ export default function MusicSubmissionPage(){
       <button disabled={busy} onClick={()=>void run(refresh)}>Check my sign-in</button></article>
     </section>:
     state==='error'?<p role="alert">Studio could not load. <button onClick={()=>void run(refresh)}>Try again</button></p>:<>
+    <section><h2>Payment for {plan.label}</h2>
+      <p>One credit covers one matching submission on this account. Choose a package above to see its price. <Link href="/account#studio-billing">View account payments ↗</Link></p>
+      {!library.checkout?<p>Stripe test checkout is unavailable for this account. You can still upload and save a private draft.</p>:
+        credit?<strong>1 prepaid credit available · No further payment due</strong>:
+        reserved?<p>Resume or check your advance payment below before submitting.</p>:
+        <button disabled={busy||frozen||count>0} onClick={()=>void run(async()=>{setNote(await studioBilling({advance:pack}));})}>Prepay {money(plan.cents)} before adding files</button>}
+    </section>
     {library.orders.length>0&&<section><h2>Studio orders</h2>
-      {library.orders.map(o=><article key={o.id}><div><strong>{o.titles.join(' / ')}</strong>
-        <small>{o.songs} {o.songs===1?'song':'songs'} · {money(o.cents)} USD · {labels[o.status]??o.status}</small></div>
-        {o.status==='draft'&&<button disabled={busy} className={styles.cta} onClick={()=>void run(()=>order(o.id,'rehearse'))}>Send to test review</button>}
-        {['draft','checkout'].includes(o.status)&&library.checkout&&<button disabled={busy} onClick={()=>void run(()=>order(o.id,'checkout'))}>Stripe test · {money(o.cents)}</button>}
-        {o.status==='draft'&&<button disabled={busy} onClick={()=>void run(()=>order(o.id,'discard'))}>Discard</button>}
+      {library.orders.map(o=><article key={o.id}><div><strong>{o.advance?PACKS[o.pack].label+' credit':o.titles.join(' / ')}</strong>
+        <small>{o.advance?'Advance payment':o.songs+(o.songs===1?' song':' songs')} · {money(o.cents)} USD · {o.advance&&o.status==='test_paid'?o.used?'Credit used':'Credit available':labels[o.status]??o.status}</small></div>
+        {o.advance&&o.status==='test_paid'&&!o.used&&<button disabled={busy||frozen} onClick={()=>pick(o.pack)}>Select package</button>}
+        {['draft','checkout'].includes(o.status)&&library.checkout&&
+          (o.status==='draft'&&!o.advance&&availableCredit(library,o.pack)?
+            <button disabled={busy} className={styles.cta} onClick={()=>void run(()=>order(o.id,'redeem'))}>Use credit and submit</button>:
+            <button disabled={busy||count>0} onClick={()=>void run(()=>order(o.id,'checkout'))}>{o.status==='checkout'?'Resume checkout':'Pay'} · {money(o.cents)}</button>)}
+        {['checkout','pending'].includes(o.status)&&library.checkout&&<button disabled={busy} onClick={()=>void run(()=>order(o.id,'verify'))}>Check payment</button>}
+        {o.status==='draft'&&!o.advance&&<button disabled={busy} onClick={()=>void run(()=>order(o.id,'discard'))}>Discard</button>}
       </article>)}</section>}
-    <form ref={form} onSubmit={e=>{e.preventDefault();void run(save);}}>
+    <form ref={form} onSubmit={e=>{e.preventDefault();const submit=(e.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='submit';void run(()=>save(submit));}}>
       <fieldset disabled={busy||frozen}><legend>01 &nbsp; Release details</legend>
       <div className={styles.grid}>
         <label>Artist or project<input name="artist" required minLength={2} maxLength={120} defaultValue={library.artist??''} readOnly={!!library.artist}/></label>
@@ -241,7 +266,8 @@ export default function MusicSubmissionPage(){
       {pack!=='single'&&<label><input type="checkbox" name="downloads"/> I’m interested in selling approved album downloads. Sales and royalties require separate terms.</label>}
       </fieldset>
       <footer><div><strong>{count} {count===1?'song':'songs'} · {money(plan.cents)} USD</strong><small>Free to save · Preview only</small></div>
-      <button disabled={busy} type="submit" className={styles.cta}>{busy&&frozen?'Saving '+progress+' / '+count:frozen?'Retry remaining files':'Save private draft'}</button>
+      <button disabled={busy} type="submit" value="save">{busy&&frozen?'Saving '+progress+' / '+count:frozen?'Retry remaining files':'Save private draft'}</button>
+      <button disabled={busy||!library.checkout||reserved} type="submit" value="submit" className={styles.cta}>{credit?'Use credit and submit':'Pay '+money(plan.cents)+' and submit'}</button>
       {frozen&&!busy&&<button type="button" onClick={()=>void run(async()=>{await refresh();await clean(Array.from(completed.current.values()));clear();})}>Clear unsaved uploads</button>}</footer>
     </form>
     <section><h2>Editorial review</h2><button disabled={busy} onClick={()=>void run(refresh)}>Refresh status</button>

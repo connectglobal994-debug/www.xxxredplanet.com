@@ -3,7 +3,14 @@ import {supabaseAdmin,hasSupabaseAdminConfig} from '@/lib/supabaseAdmin';
 import {sandboxConfig,STRIPE_TEST_API_VERSION,type StripeTestPlan,record} from '@/lib/stripeSandboxRules';
 export type TestAttempt={id:string;user_id:string;plan_code:StripeTestPlan;price_id:string;session_id:string|null;subscription_id:string|null;created_at:string;status:string};
 export const stripeJson=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'private, no-store, max-age=0','Vary':'Cookie, Authorization'}});
-export const getStripeTestConfig=()=>hasSupabaseAdminConfig()?sandboxConfig(process.env):null;
+export function getStripeTestConfig(origin?:string){
+  if(!hasSupabaseAdminConfig())return null;
+  const trusted=[process.env.VERCEL_URL,process.env.VERCEL_BRANCH_URL]
+    .filter(host=>host&&/^redplanet-preview-[a-z0-9-]+-connectglobal994-debug[.]vercel[.]app$/.test(host))
+    .map(host=>'https://'+host);
+  const site=origin&&trusted.includes(origin)?origin:process.env.RP_STRIPE_TEST_SITE_URL||trusted[0];
+  return sandboxConfig({...process.env,RP_STRIPE_TEST_SITE_URL:site});
+}
 export async function stripeRequest(secret:string,path:string,params?:URLSearchParams,idempotencyKey?:string):Promise<Record<string,unknown>>{
   const headers:Record<string,string>={Authorization:'Bearer '+secret,'Stripe-Version':STRIPE_TEST_API_VERSION};
   if(params)headers['Content-Type']='application/x-www-form-urlencoded';
@@ -15,11 +22,13 @@ export async function stripeRequest(secret:string,path:string,params?:URLSearchP
   return data;
 }
 const fields='id,user_id,plan_code,price_id,session_id,subscription_id,created_at,status';
-export async function attemptByUser(user:string){const rows=await supabaseAdmin<TestAttempt[]>('rp_stripe_test_checkouts?select='+fields+'&user_id=eq.'+encodeURIComponent(user)+'&limit=1');return rows[0]??null;}
+export async function attemptByUser(user:string){const rows=await supabaseAdmin<TestAttempt[]>('rp_stripe_test_checkouts?select='+fields+'&user_id=eq.'+encodeURIComponent(user)+'&retired_at=is.null&limit=1');return rows[0]??null;}
 export async function attemptById(id:string){const rows=await supabaseAdmin<TestAttempt[]>('rp_stripe_test_checkouts?select='+fields+'&id=eq.'+encodeURIComponent(id)+'&limit=1');return rows[0]??null;}
-export async function reserveAttempt(user:string,plan:StripeTestPlan,price:string){
-  await supabaseAdmin('rp_stripe_test_checkouts?on_conflict=user_id',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=minimal'},body:JSON.stringify({user_id:user,plan_code:plan,price_id:price})});
-  return attemptByUser(user);
+export async function reserveAttempt(user:string,plan:StripeTestPlan,price:string,retire:string|null=null){
+  const rows=await supabaseAdmin<TestAttempt[]>('rpc/rp_reserve_ai_test',{
+    method:'POST',body:JSON.stringify({p_user:user,p_plan:plan,p_price:price,p_retire:retire}),
+  });
+  return rows.length===1?rows[0]:null;
 }
 export async function linkSession(id:string,sessionId:string){
   const rows=await supabaseAdmin<TestAttempt[]>('rp_stripe_test_checkouts?id=eq.'+encodeURIComponent(id)+'&or=(session_id.is.null,session_id.eq.'+encodeURIComponent(sessionId)+')',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({session_id:sessionId})});

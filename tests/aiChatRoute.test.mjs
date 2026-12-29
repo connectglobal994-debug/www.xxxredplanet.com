@@ -28,9 +28,9 @@ const question={conversationId,messages:[{role:'user',content:'Explain these lin
 function request(body){
   return new NextRequest('https://redplanet.test/api/chat',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer fixture'},body:JSON.stringify(body)});
 }
-function simulate(t,{tier='pro',reserved=tier,provider='openai',events=null,member=null,storedSize=0}={}){
+function simulate(t,{tier='pro',reserved=tier,provider='openai',events=null,member=null,storedSize=0,knowledge=[]}={}){
   process.env.RP_AI_MODEL_PROVIDER=provider;
-  const trace={external:[],persisted:[],reservations:0};
+  const trace={search:[],external:[],persisted:[],reservations:0};
   const access=plan=>({tier:plan,...PLAN_LIMITS[plan],minuteUsed:0,dayUsed:0,resetAt:'2027-01-01T00:00:00Z'});
   t.mock.method(globalThis,'fetch',async(url,options={})=>{
     const {hostname,pathname}=new URL(url);
@@ -42,7 +42,11 @@ function simulate(t,{tier='pro',reserved=tier,provider='openai',events=null,memb
         return Response.json({...access(reserved),allowed:true});
       }
       if(pathname==='/rest/v1/rp_ai_conversations'&&!options.body)return Response.json([{id:conversationId}]);
-      if(pathname==='/rest/v1/rp_ai_knowledge')return Response.json([]);
+      if(pathname==='/rest/v1/rp_ai_knowledge'){
+        trace.search.push(new URL(url).searchParams);
+        return Response.json(knowledge);
+      }
+      if(pathname==='/rest/v1/rp_training_materials')return Response.json([]);
       if(pathname==='/rest/v1/memberships')return Response.json(member?[{
         status:'active',plan_code:member+'_monthly',current_period_start:'2020-01-01T00:00:00Z',current_period_end:'2099-01-01T00:00:00Z',
       }]:[]);
@@ -201,3 +205,45 @@ for(const [member,max] of [['basic',6],['pro',20]]){
     assert.equal((await signUpload(request({...meta,size:size+1}))).status,member==='basic'?403:400);
   });
 }
+
+const textQuestion=content=>({conversationId,messages:[{role:'user',content}]});
+test('published knowledge reaches reference and model answers through the PostgREST web search operator',async t=>{
+  const body='Office opens at noon.';
+  const trace=simulate(t,{knowledge:[{body,title:'Reception hours',source_name:'Team guide',source_url:null}]});
+  const query=textQuestion('When does the office open?');
+  const reference=await (await POST(request(query))).json();
+  assert.match(reference.reply,/Office opens at noon/);
+  assert.equal(reference.sources[0].title,'Reception hours');
+  assert.equal(trace.reservations,0);
+  assert.equal(trace.external.length,0);
+  const model=await (await POST(request({...query,allowExternalLLM:true,modelProvider:'openai'}))).json();
+  assert.equal(model.sources[0].title,'Reception hours');
+  assert.match(trace.external[0].payload.instructions,/Office opens at noon/);
+  assert.equal(trace.search.length,2);
+  for(const params of trace.search){
+    assert.equal(params.get('status'),'eq.published');
+    assert.equal(params.get('search_vector'),'wfts(english).office OR open');
+  }
+});
+test('a provider change between consent and send requires fresh approval',async t=>{
+  const trace=simulate(t);
+  const response=await POST(request({...textQuestion('A question'),allowExternalLLM:true,modelProvider:'gemini'}));
+  assert.equal(response.status,409);
+  assert.equal(trace.reservations,0);
+  assert.equal(trace.external.length,0);
+});
+test('paid membership cannot switch on a paused model, but the studio guide remains usable',async t=>{
+  const trace=simulate(t,{tier:'pro'});
+  const previous=process.env.RP_AI_MODEL_ENABLED;
+  try{
+    process.env.RP_AI_MODEL_ENABLED='false';
+    const status=await (await GET(request({}))).json();
+    assert.equal(status.modelModeAvailable,false);
+    assert.match(status.modelNotice,/switched off/);
+    const guide=await (await POST(request(textQuestion('How much does it cost to submit an album?')))).json();
+    assert.equal(guide.destination,'/music/submit');
+    assert.match(guide.reply,/\$5.*single,\s*\$10.*album.*\$20/s);
+    assert.equal(trace.reservations,0);
+    assert.equal(trace.external.length,0);
+  }finally{process.env.RP_AI_MODEL_ENABLED=previous;}
+});
