@@ -97,6 +97,8 @@ for(const [pack,cents] of [['single',500],['album',1000],['double',2000]]){
     const params=creates[0].body;
     assert.equal(params.get('line_items[0][price_data][unit_amount]'),String(cents));
     assert.equal(params.get('line_items[0][price_data][tax_behavior]'),'inclusive');
+    assert.equal(params.get('automatic_tax[enabled]'),'true');
+    assert.equal(params.get('line_items[0][price_data][product_data][tax_code]'),'txcd_10000000');
     assert.equal(params.get('payment_intent_data[metadata][rp_user]'),user);
     assert.equal(creates[0].headers['Idempotency-Key'],'rp_studio_test_'+id);
     assert.equal(rpc.length,0);
@@ -217,4 +219,12 @@ test('refund before redemption blocks usage even when the webhook has not arrive
   intent.latest_charge.amount_refunded=1000;
   assert.equal((await post({redeem:draft})).status,409);
   assert.deepEqual(rpc.map(e=>e.p_state),['test_paid','refunded']);
+});
+
+test('Stripe hosted /g/pay/ checkout is accepted only for the matching test session',async t=>{
+  const {session}=pretend(t);
+  session.url=redirect.replace('/c/pay/','/g/pay/');
+  assert.equal((await (await post()).json()).url,session.url);
+  session.url=session.url.replace(sid,'cs_test_foreign');
+  assert.equal((await post()).status,409);
 });

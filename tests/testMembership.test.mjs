@@ -5,7 +5,7 @@ import {NextRequest} from 'next/server.js';
 
 const user='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-222222222222';
 const origin='https://redplanet-preview-sample-connectglobal994-debug.vercel.app';
-const sid='cs_test_fixture',redirect='https://checkout.stripe.com/c/pay/'+sid+'#test';
+const sid='cs_test_fixture',redirect='https://checkout.stripe.com/g/pay/'+sid+'#test';
 Object.assign(process.env,{
   RP_STRIPE_TEST_ENABLED:'true',VERCEL_ENV:'preview',STRIPE_TEST_SECRET_KEY:'sk_test_fixture_1234567890',
   STRIPE_TEST_WEBHOOK_SECRET:'whsec_fixture_1234567890',STRIPE_TEST_PRICE_RECOMMENDED:'price_basic_fixture',

@@ -1,4 +1,5 @@
 'use client';
+import {stripeCheckoutUrl} from '@/lib/stripeCheckoutUrl.mjs';
 import {useEffect,useState} from 'react';
 
 export default function MusicReviewCheckout({submissionId}:{submissionId:string}) {
@@ -27,15 +28,14 @@ export default function MusicReviewCheckout({submissionId}:{submissionId:string}
       const response=await fetch('/api/billing/stripe/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({submissionId})});
       const data=await response.json();
       if(!response.ok||data.testMode!==true)throw new Error();
-      const url=new URL(data.url);
-      if(url.origin!=='https://checkout.stripe.com'||!url.pathname.startsWith('/c/pay/cs_test_'))throw new Error();
-      window.location.assign(url.href);
+      if(!stripeCheckoutUrl(data.url))throw new Error();
+      window.location.assign(data.url);
     }catch{setError('Unable to open Stripe test checkout. Refresh to check the review status.');}
     finally{setBusy(false);}
   }
   return <section className="mt-4 space-y-2 rounded-xl border border-white/15 p-4 text-sm">
     <h3 className="font-semibold text-white">Optional written review · $10 USD</h3>
-    <p className="text-neutral-300">One track, one written review. Includes applicable tax. Submission is free. Feedback does not guarantee release or promotion.</p>
+    <p className="text-neutral-300">One track, one written review. Includes applicable tax. This is separate from your submission fee. Feedback does not guarantee release or promotion.</p>
     {available ? (!status||status==='reserved'?
       <button type="button" disabled={busy} onClick={()=>void openReview()} className="rounded-lg bg-white px-4 py-2 font-bold text-black">{busy?'Opening…':'Test $10 review in Stripe'}</button>
       : <p role="status">Test review · {status.replaceAll('_',' ')}. No real order was placed.</p>) :

@@ -30,10 +30,7 @@ export function approvedStripePrice(value:unknown,plan:StripeTestPlan,priceId:st
   const p=record(value),r=record(p.recurring);
   return p.id===priceId&&p.livemode===false&&p.active===true&&p.tax_behavior==='inclusive'&&p.type==='recurring'&&p.currency==='usd'&&p.unit_amount===TEST_AMOUNTS[plan]&&r.interval==='month'&&r.interval_count===1&&r.usage_type==='licensed'&&p.billing_scheme==='per_unit'&&!p.custom_unit_amount;
 }
-export function stripeCheckoutUrl(value:unknown):value is string{
-  if(typeof value!=='string')return false;
-  try{const url=new URL(value);return url.origin==='https://checkout.stripe.com'&&!url.username&&!url.password&&url.pathname.startsWith('/c/pay/cs_test_');}catch{return false;}
-}
+export {stripeCheckoutUrl} from './stripeCheckoutUrl.mjs';
 export function verifyStripeTestSignature(raw:string,header:string,secret:string,nowSeconds=Math.floor(Date.now()/1000)){
   if(!header||header.length>4096)return false;
   const pieces=header.split(',').map(x=>x.trim());

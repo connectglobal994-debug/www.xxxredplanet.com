@@ -27,6 +27,8 @@ export function studioParameters(o:StudioOrder,origin:string){
     'line_items[0][price_data][currency]':'usd',
     'line_items[0][price_data][unit_amount]':String(pack.cents),
     'line_items[0][price_data][tax_behavior]':'inclusive',
+    // Automated submission processing. Separate optional editorial advice uses its own product.
+    'line_items[0][price_data][product_data][tax_code]':'txcd_10000000',
     'line_items[0][price_data][product_data][name]':'Red Planet Studio · '+pack.label+(o.advance?' prepaid submission credit':' submission')+' (test)',
   });
   for(const [k,v] of Object.entries(studioMeta(o))){
@@ -62,7 +64,7 @@ export async function startStudioCheckout(config:{secret:string;siteOrigin:strin
     session=await stripeRequest(config.secret,'checkout/sessions',studioParameters(order,config.siteOrigin),'rp_studio_test_'+id);
   }
   if(!matchesStudio(session,order)||!validSession(session.id)||session.status!=='open'||
-    !stripeCheckoutUrl(session.url)||new URL(session.url).pathname!=='/c/pay/'+session.id)return closed();
+    !stripeCheckoutUrl(session.url,session.id))return closed();
   if(!order.session_id){
     const linked=await supabaseAdmin<Reservation[]>(matchOrder(id,user)+'&status=eq.checkout&or=(session_id.is.null,session_id.eq.'+session.id+')',{
       method:'PATCH',headers:{Prefer:'return=representation'},

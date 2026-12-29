@@ -1,4 +1,5 @@
 'use client';
+import {stripeCheckoutUrl} from '@/lib/stripeCheckoutUrl.mjs';
 
 import {createContext,useContext,useEffect,useState,type ReactNode} from 'react';
 import {PAID_PLANS} from '@/supabase/functions/_shared/membership-catalog';
@@ -93,9 +94,8 @@ export function MembershipBillingProvider({children}:{children:ReactNode}){
         setBusy(null);
         return;
       }
-      const url=new URL(data.url);
-      if(url.origin!=='https://checkout.stripe.com'||url.username||url.password||!/^\/c\/pay\/cs_test_[a-zA-Z0-9_]+$/.test(url.pathname))throw new Error();
-      window.location.assign(url.href);
+      if(!stripeCheckoutUrl(data.url))throw new Error();
+      window.location.assign(data.url);
     }catch{
       setError('We could not open Stripe. Check your account status before trying again.');
       setBusy(null);

@@ -22,7 +22,7 @@ export function openCheckout(session:StripeObject,a:TestAttempt,origin:string){
   if(!sessionMatches(session,a)||session.status!=='open'||session.payment_status!=='unpaid'
     ||session.success_url!==origin+'/membership?stripe=returned'
     ||session.cancel_url!==origin+'/membership?stripe=cancelled'
-    ||!stripeCheckoutUrl(session.url)||new URL(session.url).pathname!=='/c/pay/'+session.id)return null;
+    ||!stripeCheckoutUrl(session.url,session.id))return null;
   return session.url;
 }
 

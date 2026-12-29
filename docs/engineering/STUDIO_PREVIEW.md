@@ -41,3 +41,18 @@ At /career/ai-lab submit a scored critique and correction using synthetic conten
 - On /membership, test Recommended at $20 and Pro at $42 monthly with separate test accounts. Compare /account and /ai after cancel, return, successful payment and refund. A verified test subscription enables preview transcript export. Only a real server entitlement can change model usage. Paid production memberships, sales, artist earnings and transfers remain off.
 - For voice conversation open /ai in a supported browser, opt in to microphone access and check speech output. Voice chat and uploaded audio notes are separate. Browser recognition may send audio to the browser vendor. An administrator can add messages or text from PDF, DOCX, TXT, Markdown, CSV, TSV and JSON via /admin/ai-knowledge. Text is extracted in a local worker. Review the imported sections and publish only approved material. Scans require OCR first.
 - To test general answers, set RP_AI_MODEL_ENABLED, RP_AI_MODEL_PROVIDER, the matching provider key and model, and RP_AI_GLOBAL_DAILY_REQUEST_LIMIT for a dedicated test environment. Check /api/chat/status while signed in and select the named provider. Keep reference mode available without provider credentials. Confirm a private draft cannot appear in retrieved results.
+
+## Stripe Tax sandbox verification
+
+The December 29, 2026 test used six separate unpaid Checkout Sessions in the connected sandbox. All used USD, tax-inclusive prices and automatic tax. The test used synthetic references and never fulfilled a Studio order or an AI membership.
+
+| Package | USD | Stripe Tax code in sandbox |
+| --- | ---: | --- |
+| Single, album, two albums | 5, 10, 20 | txcd_10000000 for automated processing |
+| Optional written feedback | 10 | txcd_20060048 for consulting |
+| Recommended monthly | 20 | txcd_10105001 for personal cloud AI |
+| Pro monthly | 42 | txcd_10105002 for business cloud AI |
+
+The Stripe products carry the last three codes. The Studio backend sends its code with inline product data, including prepayments. The initial sessions without tax codes failed. The corrected sessions returned hosted URLs with the /g/pay/ path, and automatic tax required a buyer location. A separate sandbox calculation with a synthetic New York billing address returned zero tax and `not_collecting`. No registrations were present. This result does not determine whether a seller needs to register or whether a product is exempt.
+
+For a subsequent rehearsal, confirm the relevant tax jurisdiction and categories, then repeat the calculation and check the itemized results. Test hosted payment, signature verification, account ownership, retries and reversals through a configured preview. Keep checkout URLs, customer data and secrets out of logs.

@@ -1,4 +1,5 @@
 'use client';
+import {stripeCheckoutUrl} from '@/lib/stripeCheckoutUrl.mjs';
 
 import Link from 'next/link';
 import {useEffect,useState} from 'react';
@@ -15,10 +16,8 @@ export async function studioBilling(action:{advance:Pack}|{id:string}|{verify:st
   const result=await res.json().catch(()=>null);
   if(!res.ok||!result)throw Error(result?.error||'Check your order history before retrying.');
   if('advance' in action||'id' in action){
-    const target=new URL(result.url);
-    if(result.testMode!==true||target.origin!=='https://checkout.stripe.com'||target.username||target.password||
-      !/^\/c\/pay\/cs_test_[A-Za-z0-9_]+$/.test(target.pathname))throw Error('Could not confirm the test checkout page.');
-    location.assign(target.href);
+    if(result.testMode!==true||!stripeCheckoutUrl(result.url))throw Error('Could not confirm the test checkout page.');
+    location.assign(result.url);
     return 'Opening Stripe test checkout…';
   }
   if('redeem' in action){
