@@ -30,9 +30,9 @@ function fixture(t,role='member'){
     if(pathname.endsWith('/auth/v1/user'))return Response.json({id:user});
     if(pathname.endsWith('/user_roles'))return Response.json([{role}]);
     calls.push({pathname,searchParams,body:init.body?JSON.parse(init.body):null});
-    if(pathname.endsWith('/rp_collaboration_change'))return Response.json(state.status);
+    if(pathname.endsWith('/rp_collaboration_change')||pathname.endsWith('/rp_collaboration_answer'))return Response.json(state.status);
     if(pathname.endsWith('/rp_collaboration_directory')||pathname.endsWith('/collaboration_inquiries'))
-      return Response.json([{...draft,category:'producer',user_id:user,...decision}]);
+      return Response.json([{...draft,category:'producer',user_id:user,discussion:[{question:'When?',answer:'Next week'}],...decision}]);
     throw Error('Unexpected request');
   });
   return {calls,state};
@@ -65,7 +65,22 @@ test('owner history and staff reply are private, notes are reserved for staff',a
   assert.equal(calls[0].searchParams.get('user_id'),'eq.'+user);
   assert.equal(result.proposals[0].staff_notes,undefined);
   assert.equal(result.proposals[0].reply,'Thanks');
+  assert.equal(result.proposals[0].discussion[0].answer,'Next week');
   assert.equal(result.staff,false);
+});
+test('private follow-up needs an open question and permits only a versioned applicant answer',async t=>{
+  const {calls,state}=fixture(t);
+  const response={id,updated_at:decision.updated_at,action:'answer',answer:' Next week '};
+  for(const extra of [{answer:'  '},{answer:'x'.repeat(1201)},{status:'accepted'},{listed:true},{staff_notes:'x'},{updated_at:''}]){
+    assert.equal((await api.PATCH(req('',{...response,...extra}))).status,400);
+  }
+  assert.equal((await api.PATCH(req('',{...decision,listed:false,status:'awaiting_reply',reply:''}))).status,400);
+  assert.equal((await api.PATCH(req('',response,{guest:true}))).status,401);
+  assert.equal((await api.PATCH(req('',response))).status,200);
+  assert.ok(calls[0].pathname.endsWith('/rp_collaboration_answer'));
+  assert.deepEqual(calls[0].body,{p_actor:user,p_data:{id,updated_at:decision.updated_at,answer:'Next week'}});
+  state.status='stale';
+  assert.equal((await api.PATCH(req('',response))).status,409);
 });
 test('staff may filter the review queue, with separate internal notes and applicant reply',async t=>{
   const {calls}=fixture(t,'editor');

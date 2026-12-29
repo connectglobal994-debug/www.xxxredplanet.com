@@ -6,6 +6,7 @@ export type Proposal={
  status:string;created_at:string;updated_at:string;display_name:string|null;bio:string|null;social_url:string|null;
  list_publicly:boolean;marketing_opt_in:boolean;source:string|null;campaign:string|null;listed:boolean;
  staff_notes?:string|null;reply:string|null;
+ discussion?:{question:string;answer:string;answered_at:string}[];
 };
 export const collaborationId=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value);
 export class CollaborationInputError extends Error {}
@@ -60,15 +61,18 @@ export function readProposal(x:Fields){
 }
 export function readDecision(x:Fields){
   const review=x?.action==='review';
-  checkKeys(x,['action','id','updated_at',...(review?['status','staff_notes','reply','listed']:[])]);
+  checkKeys(x,['action','id','updated_at',...(review?['status','staff_notes','reply','listed']:x?.action==='answer'?['answer']:[])]);
   if(typeof x.updated_at!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(x.updated_at)||
     !Number.isFinite(Date.parse(x.updated_at)))throw new CollaborationInputError('Refresh this proposal before updating it.');
   const ref={id:x.id,updated_at:x.updated_at};
+  if(x.action==='answer')return {...ref,answer:field(x.answer,'your reply',1200,1)};
   if(!review){
     if(x.action!=='withdraw'&&x.action!=='unlist'&&x.action!=='revoke_marketing')throw new CollaborationInputError('Choose a valid action.');
     return {...ref,action:x.action};
   }
   if(!statuses.some(k=>k===x.status)||x.status==='withdrawn'||typeof x.listed!=='boolean'||(x.listed&&x.status!=='accepted'))
     throw new CollaborationInputError('Only accepted proposals can be listed.');
-  return {...ref,action:'review',status:x.status,listed:x.listed,staff_notes:field(x.staff_notes,'private notes',2000)||null,reply:field(x.reply,'reply',1200)||null};
+  const reply=field(x.reply,'reply',1200)||null;
+  if(x.status==='awaiting_reply'&&!reply)throw new CollaborationInputError('Include a question for the applicant.');
+  return {...ref,action:'review',status:x.status,listed:x.listed,staff_notes:field(x.staff_notes,'private notes',2000)||null,reply};
 }

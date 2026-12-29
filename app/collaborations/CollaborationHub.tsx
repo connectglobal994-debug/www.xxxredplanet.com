@@ -69,7 +69,7 @@ export default function CollaborationHub(){
   const [page,setPage] = useState(0);
   const session = useRemote<Session>('/api/account/session');
   const user = session.data?.authenticated ? session.data.user : null;
-  const mine = useRemote<{proposals:Proposal[];hasMore:boolean;staff:boolean}>(user?endpoint+'?view=mine&page='+page:null);
+  const mine = useRemote<{proposals:Proposal[];hasMore:boolean;staff:boolean}>(user?endpoint+'?view=mine&page='+page:null,user?.id);
   const staff=mine.data?.staff;
   useEffect(()=>{
     function followHash(){

@@ -122,6 +122,31 @@ function ApplicantActions({item,refresh}:{item:Proposal;refresh:()=>void}){
   </>;
 }
 
+function Discussion({item,review,refresh}:{item:Proposal;review:boolean;refresh:()=>void}){
+  const {send,busy,error}=useWrite();
+  const [answer,setAnswer]=useState('');
+  return <>
+    {item.discussion?.map(exchange=><div key={exchange.answered_at} className={styles.notice}>
+      <strong>Red Planet</strong><p className={styles.description}>{exchange.question}</p>
+      <strong>{review?'Applicant':'You'} · {exchange.answered_at.slice(0,10)}</strong>
+      <p className={styles.description}>{exchange.answer}</p>
+    </div>)}
+    {!review&&item.reply&&<div className={styles.notice}><strong>Red Planet response</strong><p className={styles.description}>{item.reply}</p>
+      {item.status==='awaiting_reply'&&<form onSubmit={event=>{
+        event.preventDefault();
+        if(answer.trim())void send('PATCH',{action:'answer',id:item.id,updated_at:item.updated_at,answer:answer.trim()},refresh);
+      }}>
+        <label>Private reply to the review team
+          <textarea required rows={4} maxLength={1200} value={answer} disabled={busy} onChange={e=>setAnswer(e.target.value)}/>
+          <small>Keep passwords, payment details and recording links out of this conversation.</small>
+        </label>
+        <button className={styles.primary} type="submit" disabled={busy||!answer.trim()}>{busy?'Sending…':'Send reply'}</button>
+        {error&&<p className={styles.error} role="alert">{error}</p>}
+      </form>}
+    </div>}
+  </>;
+}
+
 function Decision({item,refresh}:{item:Proposal;refresh:()=>void}){
   const {send,error,busy}=useWrite();
   const [status,setStatus]=useState(item.status);
@@ -138,7 +163,7 @@ function Decision({item,refresh}:{item:Proposal;refresh:()=>void}){
   return <form onSubmit={review}>
     <fieldset disabled={busy}>
       <label>Status<select value={status} onChange={e=>{setStatus(e.target.value);if(e.target.value!=='accepted')setListed(false);}}>
-        {statuses.filter(s=>s!=='withdrawn').map(s=><option key={s} value={s}>{label(s)}</option>)}
+        {statuses.filter(s=>s!=='withdrawn'&&(s!=='awaiting_reply'||(item.discussion?.length??0)<12)).map(s=><option key={s} value={s}>{label(s)}</option>)}
       </select></label>
       {item.list_publicly&&<label className={styles.check}>
         <input type="checkbox" disabled={!canPublish} checked={canPublish&&listed} onChange={e=>setListed(e.target.checked)}/>
@@ -146,7 +171,9 @@ function Decision({item,refresh}:{item:Proposal;refresh:()=>void}){
       </label>}
       <div className={styles.grid}>
         <label>Internal staff notes<textarea name="staff_notes" defaultValue={item.staff_notes||''} rows={4} maxLength={2000}/></label>
-        <label>Reply visible to applicant<textarea name="reply" defaultValue={item.reply||''} rows={4} maxLength={1200}/></label>
+        <label>Reply visible to applicant<textarea name="reply" required={status==='awaiting_reply'} defaultValue={item.reply||''} rows={4} maxLength={1200}/>
+          <small>{(item.discussion?.length??0)>=12?'All 12 follow-ups used. Send a final decision here.':'Select Awaiting reply to ask a private question.'}</small>
+        </label>
       </div>
       <button className={styles.primary} type="submit">{busy?'Saving…':'Save review'}</button>
       {error&&<p role="alert" className={styles.error}>{error}</p>}
@@ -170,7 +197,7 @@ export function ProposalList({items,refresh,review=false}:{items:Proposal[];refr
       {review&&(item.source||item.campaign)&&<p>Referral · {[item.source,item.campaign].filter(Boolean).join(' / ')}</p>}
       <Consent item={item}/>
       {item.list_publicly&&item.display_name&&item.bio&&<ProfileCard profile={{display_name:item.display_name,bio:item.bio,social_url:item.social_url,category:item.inquiry_type}}/>}
-      {!review&&item.reply&&<div className={styles.notice}><strong>Red Planet response</strong><p className={styles.description}>{item.reply}</p></div>}
+      <Discussion item={item} review={review} refresh={refresh}/>
       {item.status!=='withdrawn'&&(review?<Decision item={item} refresh={refresh}/>:<ApplicantActions item={item} refresh={refresh}/>)}
     </details>)}
   </>;

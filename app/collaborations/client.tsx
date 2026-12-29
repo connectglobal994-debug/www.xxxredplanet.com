@@ -19,10 +19,10 @@ export function campaignSlug(value:string|null){
 }
 
 // Each page only renders the response belonging to its active request.
-export function useRemote<T>(url:string|null) {
+export function useRemote<T>(url:string|null,scope='') {
   const [revision,setRevision] = useState(0);
   const [result,setResult] = useState<{key:string; data?:T; error?:string}>();
-  const key = url+'#'+revision;
+  const key = scope+'|'+url+'#'+revision;
   useEffect(()=>{
     if(!url)return;
     const controller = new AbortController();

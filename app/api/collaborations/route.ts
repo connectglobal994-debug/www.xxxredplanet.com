@@ -36,7 +36,7 @@ export async function GET(req:NextRequest){
     const staff=actor.roles.some(r=>staffRoles.includes(r)),review=view==='review';
     if(review&&!staff)return reject('Reviewer access required.',403);
     const status=params.get('status');
-    const columns=projection+(review?',staff_notes':'');
+    const columns=projection+',discussion'+(review?',staff_notes':'');
     const query=new URLSearchParams({select:columns,limit:'25',offset:String(page*24),order:'created_at.desc,id.desc'});
     if(!review)query.set('user_id','eq.'+actor.userId);
     if(status&&status!=='all'){
@@ -58,7 +58,9 @@ async function change(req:NextRequest,submit:boolean){
     const data=submit?readProposal(input):readDecision(input);
     // Actor identity only comes from Supabase. The transaction checks reviewer
     // roles, owner, consent and the version of the row under a lock.
-    const state=await rpc<string>('rp_collaboration_change',{p_actor:actor,p_action:submit?'submit':input.action,p_data:data});
+    const state=!submit&&input.action==='answer'
+      ?await rpc<string>('rp_collaboration_answer',{p_actor:actor,p_data:data})
+      :await rpc<string>('rp_collaboration_change',{p_actor:actor,p_action:submit?'submit':input.action,p_data:data});
     if(state==='ok'||state==='exists')return json({ok:true,id:data.id},submit&&state==='ok'?201:200);
     if(state==='limit')return reject('You can send five proposals per hour and keep up to twenty active. Check your proposals.',429);
     if(state==='forbidden')return reject('Only another authorized reviewer can decide this proposal.',403);

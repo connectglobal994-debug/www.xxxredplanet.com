@@ -1,4 +1,4 @@
--- Apply all three collaboration migrations to a development database first.
+-- Apply all four collaboration migrations to a development database first.
 -- Synthetic metadata only. This test never calls a provider or commits a row.
 begin;
 do $fixture$
@@ -34,13 +34,23 @@ begin
  if public.rp_collaboration_change(a,'submit',p)<>'ok' then raise exception 'submit'; end if;
  if public.rp_collaboration_change(a,'submit',p)<>'exists' then raise exception 'duplicate'; end if;
  if exists(select 1 from public.rp_collaboration_directory(k,'',0)) then raise exception 'unapproved listing'; end if;
+ if has_function_privilege('authenticated','public.rp_collaboration_answer(uuid,jsonb)','execute') then raise exception 'browser reply'; end if;
+ select jsonb_build_object('id',k,'updated_at',updated_at,'status','awaiting_reply','listed',false,'reply','When?','staff_notes','Internal') into d from public.collaboration_inquiries where id=k;
+ if public.rp_collaboration_change(r,'review',d)<>'ok' then raise exception 'ask'; end if;
+ select jsonb_build_object('id',k,'updated_at',updated_at,'answer','Next week') into d from public.collaboration_inquiries where id=k;
+ if public.rp_collaboration_answer(b,d)<>'unavailable' then raise exception 'foreign answer'; end if;
+ if public.rp_collaboration_answer(a,d)<>'ok' then raise exception 'answer'; end if;
+ if public.rp_collaboration_answer(a,d)<>'stale' then raise exception 'duplicate answer'; end if;
+ if not exists(select 1 from public.collaboration_inquiries where id=k and status='in_discussion'
+   and reply is null and staff_notes='Internal' and discussion->0->>'question'='When?'
+   and discussion->0->>'answer'='Next week' and discussion::text not like '%Internal%') then raise exception 'private exchange';end if;
  select jsonb_build_object('id',k,'updated_at',updated_at,'status','accepted','listed',true,'reply','Public reply','staff_notes','Private') into d from public.collaboration_inquiries where id=k;
  if public.rp_collaboration_change(a,'review',d)<>'forbidden' then raise exception 'self'; end if;
  if public.rp_collaboration_change(b,'withdraw',d)<>'unavailable' then raise exception 'foreign'; end if;
  if public.rp_collaboration_change(r,'review',d)<>'ok' then raise exception 'review'; end if;
  if public.rp_collaboration_change(r,'review',d)<>'stale' then raise exception 'stale update'; end if;
  select to_jsonb(z) into res from public.rp_collaboration_directory(k,'creator',0) z;
- if res is null or res ?| array['staff_notes','contact_name','email','message','reply','marketing_opt_in'] then raise exception 'private fields'; end if;
+ if res is null or res ?| array['staff_notes','contact_name','email','message','reply','discussion','marketing_opt_in'] then raise exception 'private fields'; end if;
  credit:=public.rp_music_credit_action(b,'request',null,o,t,k,'Producer');
  if credit is null then raise exception 'request';end if;
  if public.rp_music_credit_action(b,'accept',credit,null,null,null,null) is not null then raise exception 'self accept'; end if;
@@ -58,6 +68,6 @@ begin
  if public.rp_collaboration_change(a,'withdraw',d)<>'ok' then raise exception 'withdrawal'; end if;
  if exists(select 1 from public.rp_collaboration_directory(k,'',0)) then raise exception 'withdrawn profile'; end if;
  if not exists(select 1 from public.rp_music_credits where id=credit and status='revoked') then raise exception 'not revoked';end if;
- if (select count(*) from public.rp_collaboration_events where inquiry=k)<>4 then raise exception 'audit'; end if;
+ if (select count(*) from public.rp_collaboration_events where inquiry=k)<>6 then raise exception 'audit'; end if;
 end $check$;
 rollback;
