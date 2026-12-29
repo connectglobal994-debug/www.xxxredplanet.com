@@ -20,7 +20,7 @@ async function readOrder(user:string,id:string) {
   return rows[0];
 }
 export async function GET(req:NextRequest){
-  const config=getStripeTestConfig(),price=process.env.STRIPE_TEST_PRICE_REVIEW;
+  const config=getStripeTestConfig(req.nextUrl.origin),price=process.env.STRIPE_TEST_PRICE_REVIEW;
   if(!config||!isId(price,'price_'))return disabled();
   const user=await getAuthenticatedUserId(req),id=req.nextUrl.searchParams.get('submissionId');
   if(!isUUID(id)||!isUUID(user)||!config.allowed.includes(user))return disabled();
@@ -31,9 +31,9 @@ export async function GET(req:NextRequest){
   }catch{return stripeJson({eligible:false,testMode:true},503);}
 }
 export async function POST(req:NextRequest) {
-  const config=getStripeTestConfig(),price=process.env.STRIPE_TEST_PRICE_REVIEW;
+  const config=getStripeTestConfig(req.nextUrl.origin),price=process.env.STRIPE_TEST_PRICE_REVIEW;
   if(!config||!isId(price,'price_')||Object.values(config.prices).includes(price))return stripeJson({error:'Review checkout is unavailable.'},503);
-  if(req.headers.get('origin')!==config.siteOrigin||req.headers.get('sec-fetch-site')==='cross-site')return stripeJson({error:'Unapproved origin'},403);
+  if(req.nextUrl.origin!==config.siteOrigin||req.headers.get('origin')!==config.siteOrigin||req.headers.get('sec-fetch-site')==='cross-site')return stripeJson({error:'Unapproved origin'},403);
   const user=await getAuthenticatedUserId(req);
   if(!isUUID(user)||!config.allowed.includes(user))return stripeJson({error:'Approved test account required'},403);
   const body=await req.json().catch(()=>null);
@@ -65,7 +65,7 @@ export async function POST(req:NextRequest) {
         {method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({session_id:session.id})});
       if(linked.length!==1)throw new Error();
     }
-    if(!matchesReview(session,order)||session.status!=='open'||!stripeCheckoutUrl(session.url))return stripeJson({error:'Review checkout is closed.'},409);
+    if(!matchesReview(session,order)||session.status!=='open'||!stripeCheckoutUrl(session.url,session.id))return stripeJson({error:'Review checkout is closed.'},409);
     return stripeJson({url:session.url,testMode:true});
   }catch{return stripeJson({error:'Unable to prepare the test review.'},502);}
 }

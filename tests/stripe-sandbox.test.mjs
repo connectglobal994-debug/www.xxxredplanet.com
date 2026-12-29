@@ -12,3 +12,16 @@ test('Stripe signature authenticates raw payload, clock and rotated signatures',
 test('test session and subscription bind to user, attempt and price',()=>{const s={id:'cs_test_fixture',livemode:false,mode:'subscription',client_reference_id:attempt,metadata};assert.equal(validTestSession(s,a),true);assert.equal(validTestSession({...s,metadata:{...metadata,rp_user_id:attempt}},a),false);assert.equal(validTestSession({...s,livemode:true},a),false);const sub={id:'sub_fixture',livemode:false,metadata,items:{has_more:false,data:[{quantity:1,price}]}};assert.equal(validTestSubscription(sub,a),true);assert.equal(validTestSubscription({...sub,items:{has_more:false,data:[{quantity:2,price}]}},a),false);});
 test('paid invoice must match exact paid USD amount and subscription',()=>{const invoice={id:'in_fixture',livemode:false,subscription:'sub_fixture',currency:'usd',status:'paid',paid:true,amount_paid:2000,amount_due:2000,total:2000,lines:{has_more:false,data:[{type:'subscription',proration:false,quantity:1,amount:2000,currency:'usd',price}]}};assert.equal(validPaidTestInvoice(invoice,'basic_monthly','sub_fixture'),true);for(const change of [{amount_paid:0},{currency:'kes'},{paid:false},{subscription:'sub_other'},{livemode:true}])assert.equal(validPaidTestInvoice({...invoice,...change},'basic_monthly','sub_fixture'),false);});
 test('checkout redirects only to Stripe test checkout',()=>{assert.equal(stripeCheckoutUrl('https://checkout.stripe.com/c/pay/cs_test_fixture'),true);for(const url of ['https://checkout.stripe.com.evil.test/c/pay/cs_test_fixture','https://checkout.stripe.com/c/pay/cs_live_fixture','http://checkout.stripe.com/c/pay/cs_test_fixture'])assert.equal(stripeCheckoutUrl(url),false);});
+
+test('Stripe redirects accept only supported hosted paths and exact test session IDs',()=>{
+  const id='cs_test_fixture';
+  for(const prefix of ['g','c']){
+    const url='https://checkout.stripe.com/'+prefix+'/pay/'+id;
+    assert.ok(stripeCheckoutUrl(url+'#opaque',id));
+    assert.equal(stripeCheckoutUrl(url,'cs_test_other'),false);
+    for(const bad of [url+'/extra',url.replace('https://','https://name@'),url.replace('cs_test_','cs_live_'),
+      url.replace('stripe.com','stripe.com.example.org'),url.replace('/pay/','/other/')]){
+      assert.equal(stripeCheckoutUrl(bad),false);
+    }
+  }
+});

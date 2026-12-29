@@ -11,6 +11,8 @@ import {savedDestination} from '@/lib/aiShortcuts';
 import {preparePhoto} from '@/components/ai/preparePhoto';
 import {replyLines, type Citation} from '@/lib/aiReplyStream';
 import AnswerText from '@/components/ai/AnswerText';
+import {useVoiceSession} from '@/components/ai/useVoiceSession';
+import {MembershipBillingProvider,MembershipBillingStatus,useMembershipPreview} from '@/components/billing/StripeTestButton';
 import VoiceRecorder from '@/components/ai/VoiceRecorder';
 import { normalizedMime, isMediaMime, attachmentValid, MIB, FILE_LIMITS, MODEL_AUDIO_BYTES, voiceClock } from '@/lib/aiAttachments';
 import { type AnswerDepth, type ModelAccess } from '@/lib/aiModelAccess';
@@ -25,6 +27,13 @@ const CAREER_PROMPT = 'Act as a career preparation coach. Ask me what kind of wo
 const SUGGESTIONS=[{label:'Career coach',prompt:CAREER_PROMPT},{label:'Research',prompt:'Help me plan research on a topic, with clear questions and sources to verify.'},{label:'Creative',prompt:'Help me draft an original creative campaign brief for Red Planet.'},{label:'Engineering',prompt:'Help me create a deployment acceptance checklist for a web application.'},{label:'Learning',prompt:'Explain the next steps in learning automation and AI engineering.'}];
 
 const INITIAL_MESSAGES: Message[] = [{id:'m1',role:'assistant',content:"What would you like to work on?"}];
+
+function TranscriptOption({member,disabled,download}:{member:boolean;disabled:boolean;download:()=>void}){
+  // This local export never changes limits for uploads or provider calls.
+  const preview=useMembershipPreview();
+  if(!member&&!preview)return null;
+  return <button type="button" disabled={disabled} onClick={download} className="rounded-lg border border-neonCyan/40 px-3 py-2 text-sm text-neonCyan disabled:opacity-40">Download Markdown transcript{member?'':' · Test membership'}</button>;
+}
 
 export default function RedPlanetAIPage() {
   const [messages, setMessages] = useState<Message[]>(INITIAL_MESSAGES);
@@ -52,6 +61,7 @@ export default function RedPlanetAIPage() {
   const [attachmentMessage, setAttachmentMessage] = useState('');
   const [aiMode, setAiMode] = useState<'reference' | 'model'>('reference');
   const [providers, setProviders] = useState<AIProvider[]>([]);
+  const [modelNotice,setModelNotice]=useState('Checking whether live answers are available…');
   const [modelAvailable,setModelAvailable]=useState(false);
   const [activeProvider,setActiveProvider]=useState<string|null>(null);
   const [usage,setUsage]=useState<ModelAccess|null>(null);
@@ -137,7 +147,8 @@ export default function RedPlanetAIPage() {
           }
         }
         if (providerResponse.ok) {
-          const providerData=await providerResponse.json() as {webSearchAvailable?:boolean;providers?:AIProvider[];modelModeAvailable?:boolean;mediaModeAvailable?:boolean;imageModeAvailable?:boolean;activeProvider?:string;usage?:ModelAccess};
+          const providerData=await providerResponse.json() as {modelNotice?:string;webSearchAvailable?:boolean;providers?:AIProvider[];modelModeAvailable?:boolean;mediaModeAvailable?:boolean;imageModeAvailable?:boolean;activeProvider?:string;usage?:ModelAccess};
+          setModelNotice(providerData.modelNotice??'General questions require a live model.');
           setWebAvailable(providerData.webSearchAvailable===true);
           setProviders(Array.isArray(providerData.providers)?providerData.providers:[]);
           setModelAvailable(providerData.modelModeAvailable===true);
@@ -145,7 +156,7 @@ export default function RedPlanetAIPage() {
           setImageAvailable(providerData.imageModeAvailable===true);
           setActiveProvider(providerData.activeProvider??null);
           setUsage(providerData.usage??null);
-        }
+        }else setModelNotice('Could not check live model access. Reload to retry.');
         if (conversationsResponse.ok) {
           const conversationData = await conversationsResponse.json() as { conversations?: Conversation[] };
           const savedChats=Array.isArray(conversationData.conversations)?conversationData.conversations:[];
@@ -173,6 +184,7 @@ export default function RedPlanetAIPage() {
           }
         }
       } catch (cause) {
+        if (active) setModelNotice('Could not check live model access. Reload to retry.');
         if (active) setError(cause instanceof Error ? cause.message : 'Workspace unavailable.');
       } finally {
         if (active) {setSessionReady(true);setHistoryBusy(false);}
@@ -188,7 +200,9 @@ export default function RedPlanetAIPage() {
   const pro=tier==='pro';
   const providerName=providers.find(p=>p.id===activeProvider)?.name??'the connected model';
   const busy=loading||historyBusy||attachmentBusy;
-  const locked=busy||voiceDraft;
+  const voice=useVoiceSession(text=>sendMessage(text),()=>pending.current?.abort());
+  const locked=busy||voiceDraft||voice.active;
+  const voiceReady=authenticated&&!locked&&!input.trim()&&!web&&!photo&&!attachments.length;
   const storageOnly=attachments.some(a=>a.mimeType.startsWith('audio/')&&a.bytes>MODEL_AUDIO_BYTES);
   const mediaBlocked=(hasMedia&&aiMode==='model'&&(storageOnly||!mediaAvailable||!mediaConsent))
     ||Boolean(photo&&(!imageAvailable||!pro||aiMode!=='model'||!mediaConsent));
@@ -226,9 +240,10 @@ export default function RedPlanetAIPage() {
     inputRef.current?.focus();
   }
 
-  async function sendMessage() {
-    const trimmed = input.trim() || (photo?'Describe the image and explain the most important details.':'') || (attachments.length ? (aiMode==='model'&&hasMedia ? 'Transcribe or describe the attached media and answer any question in it.' : 'Review the attached file.') : '');
-    if (!trimmed || noSend || pending.current) return;
+  async function sendMessage(spoken?:string):Promise<string|undefined> {
+    const trimmed = spoken??(input.trim() || (photo?'Describe the image and explain the most important details.':'') || (attachments.length ? (aiMode==='model'&&hasMedia ? 'Transcribe or describe the attached media and answer any question in it.' : 'Review the attached file.') : ''));
+    if (!trimmed || pending.current) return;
+    if (spoken===undefined ? noSend : (inputDisabled||voiceDraft||attachmentBusy||web||photo||attachments.length||input.trim()||(aiMode==='model'&&!modelAvailable))) return;
     const abort=new AbortController();
     pending.current=abort;
     latest();
@@ -250,7 +265,7 @@ export default function RedPlanetAIPage() {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },signal:abort.signal,
-        body: JSON.stringify({stream:aiMode==='model',webSearch:web&&aiMode==='model',messages:history.map(m=>({role:m.role,content:m.role==='user'?m.content.slice(0,8000):m.content.slice(0,20000)})),allowExternalLLM:aiMode==='model',allowMediaProcessing:mediaConsent&&aiMode==='model',mediaProvider:activeProvider,photo:photo?.split(',')[1],answerDepth:depth,conversationId,attachmentIds:attachments.map(item=>item.id)}),
+        body: JSON.stringify({stream:aiMode==='model',webSearch:web&&aiMode==='model',messages:history.map(m=>({role:m.role,content:m.role==='user'?m.content.slice(0,8000):m.content.slice(0,20000)})),allowExternalLLM:aiMode==='model',allowMediaProcessing:mediaConsent&&aiMode==='model',modelProvider:activeProvider,mediaProvider:activeProvider,photo:photo?.split(',')[1],answerDepth:spoken?'concise':depth,conversationId,attachmentIds:attachments.map(item=>item.id)}),
       });
 
       let data;
@@ -279,7 +294,7 @@ export default function RedPlanetAIPage() {
       if(typeof data.conversationId==='string')setConversationId(data.conversationId);
       if(data.usage)setUsage(data.usage);
       if(!res.ok){
-        setMessages(messages);setInput(input);setMediaConsent(false);
+        setMessages(messages);setInput(spoken??input);setMediaConsent(false);
         setError(data.error??'The assistant could not respond.');
         if(data.status==='AI_PROVIDER_UNAVAILABLE')setNotice('Your request was counted. Check the saved chat before trying again.');
         return;
@@ -290,16 +305,18 @@ export default function RedPlanetAIPage() {
       setMessages([...nextMessages, { id: answerId, role: 'assistant', content: data.reply,citations:data.citations,destination:data.destination, mode: data.mode, provider: data.source, sources: Array.isArray(data.sources) ? data.sources : [] }]);
       setAttachments([]);setPhoto(null);setMediaConsent(false);
       setAttachmentMessage('');
+      return data.reply;
     } catch {
       if(partial){
         setMessages([...nextMessages,{id:answerId,role:'assistant',content:partial,partial:true}]);
         setAttachments([]);setPhoto(null);setAttachmentMessage('');
       }else{
-        setMessages(messages);setInput(input);
+        setMessages(messages);setInput(spoken??input);
       }
       setMediaConsent(false);
       setError((abort.signal.aborted?'Stopped. ':'Connection interrupted. ')+'Check your saved chat before resending. Usage may still count.');
       void refreshConversations();
+      return;
     } finally {
       pending.current=null;
       setWeb(false);setProgress('');setLoading(false);
@@ -326,9 +343,21 @@ export default function RedPlanetAIPage() {
       latest();setWeb(false);setNavigationOpen(false);setConversationId(id);setMessages([...INITIAL_MESSAGES,...d.messages.map(m=>({...m,citations:m.metadata?.citations,destination:m.metadata?.destination,photoShared:m.metadata?.photoShared===true,sources:m.metadata?.sources||[]}))]);setAiMode('reference');setAttachments([]);setPhoto(null);setMediaConsent(false);setAttachmentMessage('');setInput('');
     }catch(cause){setError(cause instanceof Error?cause.message:'Could not load conversation.');}finally{setHistoryBusy(false);}
   }
-  function exportConversation(){
-    const content=messages.filter(m=>m.id!=='m1').map(m=>m.role.toUpperCase()+'\n'+m.content).join('\n\n---\n\n');
-    const url=URL.createObjectURL(new Blob([content],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='red-planet-conversation.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setNotice('Conversation export prepared.');
+  function exportConversation(markdown=false){
+    const content=messages.filter(m=>m.id!=='m1').map(m=>{
+      if(!markdown)return m.role.toUpperCase()+'\n'+m.content;
+      // Indented code blocks keep untrusted message HTML and image links inert.
+      const quote=(text:string)=>text.replace(/\r\n?/g,'\n').replace(/^/gm,'    ');
+      const sources=m.sources?.map(source=>quote(source.title)).join('\n');
+      return '## '+(m.role==='user'?'You':'Red Planet Assistant')+'\n\n'+quote(m.content)+(sources?'\n\n### Sources\n\n'+sources:'');
+    }).join('\n\n---\n\n');
+    const url=URL.createObjectURL(new Blob([content],{type:markdown?'text/markdown;charset=utf-8':'text/plain;charset=utf-8'}));
+    const a=document.createElement('a');
+    a.href=url;
+    a.download='red-planet-conversation.'+(markdown?'md':'txt');
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    setNotice('Conversation export prepared.');
   }
   async function copyAnswer(content:string){try{await navigator.clipboard.writeText(content);setNotice('Answer copied.');}catch{setNotice('Clipboard is unavailable; select the answer text to copy.');}}
   function startNewConversation() {
@@ -433,25 +462,25 @@ export default function RedPlanetAIPage() {
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Red Planet Assistant</h1>
-            <p className="mt-1 text-sm text-neutral-400">{!sessionReady?'Checking access…':!authenticated?'Sign in to start a conversation':aiMode==='model'?'General questions, writing, research and ideas':'Math, workspace shortcuts and Academy references'}</p>
+            <p className="mt-1 text-sm text-neutral-400">{!sessionReady?'Checking access…':!authenticated?'Sign in to start a conversation':aiMode==='model'?'General questions, writing, research and ideas':'Quick answers · calculations, guides and published sources'}</p>
           </div>
           <div className="flex items-center rounded-xl border border-white/10 bg-obsidian p-1 text-sm">
-            <button type="button" aria-pressed={aiMode==='reference'} disabled={busy||!!photo} onClick={()=>{setAiMode('reference');setWeb(false);setMediaConsent(false);}} className={'rounded-lg px-3 py-2 disabled:opacity-40 '+(aiMode==='reference'?'bg-white/10':'')}>Quick answers</button>
-            <button type="button" aria-pressed={aiMode==='model'} disabled={!modelAvailable||busy} onClick={()=>setAiMode('model')} className={'rounded-lg px-3 py-2 disabled:opacity-40 '+(aiMode==='model'?'bg-neonCyan/15 text-neonCyan':'')}>Ask anything</button>
+            <button type="button" aria-pressed={aiMode==='reference'} disabled={locked||!!photo} onClick={()=>{setAiMode('reference');setWeb(false);setMediaConsent(false);}} className={'rounded-lg px-3 py-2 disabled:opacity-40 '+(aiMode==='reference'?'bg-white/10':'')}>Quick answers</button>
+            <button type="button" aria-pressed={aiMode==='model'} disabled={!modelAvailable||locked} onClick={()=>setAiMode('model')} className={'rounded-lg px-3 py-2 disabled:opacity-40 '+(aiMode==='model'?'bg-neonCyan/15 text-neonCyan':'')}>Ask anything{modelAvailable?' · '+providerName:''}</button>
           </div>
         </header>
         {authenticated&&<p className="text-xs leading-relaxed text-neutral-400">
-          {web?'Web search shares only this question with OpenAI and its search providers. Leave private information out. Files and chat history are excluded.':aiMode==='model'?'Sending shares your question, recent conversation, text excerpts and relevant references with '+providerName+'. Leave out secrets and sensitive details.':modelAvailable?'For general questions, choose Ask anything. It shares recent chat context with '+providerName+'.':'General questions need a connected model. You can still calculate, find a workspace or study Academy material.'}
+          {web?'Web search shares only this question with OpenAI and its search providers. Leave private information out. Files and chat history are excluded.':aiMode==='model'?'Sending shares your question, recent conversation, text excerpts and relevant references with '+providerName+'. Leave out secrets and sensitive details.':modelAvailable?'To allow live replies in this chat, choose Ask anything. Each question shares recent chat context, file excerpts and relevant references with '+providerName+'.':modelNotice}
         </p>}
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 p-3 text-xs text-neutral-400">
           <span>{usage?(usage.tier==='basic'?'Recommended':usage.tier==='pro'?'Pro':'Free')+' · '+Math.max(0,usage.dayLimit-usage.dayUsed)+' / '+usage.dayLimit+' requests left today':'Usage not verified'}</span>
-          {modelAvailable&&<span>{providers.find(p=>p.id===activeProvider)?.name||'Model configured'}</span>}
+
           {webAvailable&&pro&&aiMode==='model'&&<label className="flex items-center gap-2 text-neonCyan">
             <input type="checkbox" checked={web} disabled={locked||(!web&&(!!photo||!!attachments.length))} onChange={e=>setWeb(e.target.checked)}/>
             Web search · this question only
           </label>}
-          <label className="sm:ml-auto">Answer style <select value={depth} disabled={loading||aiMode!=='model'} onChange={e=>setDepth(e.target.value as AnswerDepth)} className="rounded-lg border border-white/10 bg-obsidian p-2 text-white"><option value="concise">Concise</option><option value="balanced">Balanced</option><option value="detailed">Detailed</option></select></label>
-          <button type="button" disabled={messages.length<2||loading||historyBusy} onClick={exportConversation} className="rounded-lg border border-white/10 px-3 py-2 disabled:opacity-40">Export</button>
+          <label className="sm:ml-auto">Answer style <select value={depth} disabled={locked||aiMode!=='model'} onChange={e=>setDepth(e.target.value as AnswerDepth)} className="rounded-lg border border-white/10 bg-obsidian p-2 text-white"><option value="concise">Concise</option><option value="balanced">Balanced</option><option value="detailed">Detailed</option></select></label>
+          <button type="button" disabled={messages.length<2||loading||historyBusy} onClick={()=>exportConversation()} className="rounded-lg border border-white/10 px-3 py-2 disabled:opacity-40">Export</button>
         </div>
         {notice&&<p role="status" className="text-xs text-neonCyan">{notice}</p>}
         <div className="rounded-3xl border border-white/10 overflow-hidden flex flex-col bg-[#10121b] h-[min(840px,78dvh)] min-h-[390px]">
@@ -466,7 +495,7 @@ export default function RedPlanetAIPage() {
               </svg>
               <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight">{INITIAL_MESSAGES[0]?.content}</h2>
               {sessionReady&&!authenticated?<a href="/account" className="rounded-xl bg-marsRed px-5 py-3 text-sm font-semibold">Sign in to start</a>
-              :<div className="flex flex-wrap justify-center gap-2">{prompts.map(s=><button key={s.label} disabled={!authenticated||busy} onClick={()=>prefill(s.prompt)} className="rounded-full border border-white/15 px-3 py-2 text-xs hover:border-marsRed disabled:opacity-40">{s.label}</button>)}</div>}
+              :<div className="flex flex-wrap justify-center gap-2">{prompts.map(s=><button key={s.label} disabled={!authenticated||locked} onClick={()=>prefill(s.prompt)} className="rounded-full border border-white/15 px-3 py-2 text-xs hover:border-marsRed disabled:opacity-40">{s.label}</button>)}</div>}
             </div>}
             {messages.filter(m=>m.id!=='m1').map((m) => (
               <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
@@ -479,7 +508,9 @@ export default function RedPlanetAIPage() {
                 >
                   {m.role === 'assistant' && (
                     <div className="text-[10px] text-neonCyan mb-1 uppercase tracking-widest font-bold">
-                      Red Planet Assistant
+                      {m.mode==='model'||providers.some(p=>p.id===m.provider)
+                        ? 'Red Planet Assistant · '+(providers.find(p=>p.id===m.provider)?.name??'Live model')
+                        : loading&&m===messages.at(-1)&&aiMode==='model'?'Red Planet Assistant · '+providerName:'Red Planet · Quick answer'}
                     </div>
                   )}
                   {m.role==='user'&&m.photoShared&&<p className="mb-2 text-xs text-neutral-300">Image question · image excluded from history</p>}
@@ -488,14 +519,15 @@ export default function RedPlanetAIPage() {
                   {m.role==='user'&&<button type="button" disabled={locked} onClick={()=>prefill(m.content)} className="mt-2 text-xs text-neutral-300 hover:underline">Edit as a new question</button>}
                   {m.role==='assistant'&&savedDestination(m.destination)&&<a href={savedDestination(m.destination)?.path} className="mt-3 block w-fit rounded-lg bg-neonCyan/10 px-3 py-2 text-sm text-neonCyan">Open {savedDestination(m.destination)?.label} ↗</a>}
                   {m.role==='assistant'&&m.id!=='m1'&&<button type="button" onClick={()=>void copyAnswer(m.content)} className="mt-3 rounded-md border border-white/10 px-2 py-1 text-[10px] text-neutral-300 hover:text-white">Copy answer</button>}
+                  {m.role==='assistant'&&!m.partial&&voice.support?.read&&<button type="button" disabled={locked} title="Your browser may use an online voice service" onClick={()=>voice.read(m.content)} className="ml-2 rounded-md border border-white/10 px-2 py-1 text-[10px] text-neutral-300 hover:text-white disabled:opacity-40">Read aloud</button>}
                   {m.role==='assistant'&&aiMode==='model'&&m===messages.at(-1)&&<button type="button" disabled={locked} onClick={()=>prefill('Explain that with a practical example.')} className="ml-3 text-xs text-neutral-300 hover:underline">Give an example</button>}
                   {(m.mode==='math'||m.provider==='deterministic_math')&&<p className="mt-2 text-xs text-emerald-300">Calculated directly</p>}
                   {m.sources && m.sources.length > 0 && (
                     <div className="mt-4 border-t border-white/10 pt-3">
-                      <p className="mb-2 text-[10px] uppercase tracking-wider text-neonCyan">Retrieved training references</p>
+                      <p className="mb-2 text-[10px] uppercase tracking-wider text-neonCyan">Sources</p>
                       <ul className="space-y-1">
                         {m.sources.map((source) => (
-                          <li key={source.course_code} className="text-[11px] text-neutral-400">
+                          <li key={source.course_code+source.title} className="text-[11px] text-neutral-400">
                             {source.course_code} · {source.title}
                           </li>
                         ))}
@@ -507,7 +539,7 @@ export default function RedPlanetAIPage() {
                     if(last){setAiMode('model');prefill(last.content);}
                   }} className="ml-3 text-xs text-neonCyan underline">Review this question in Ask anything</button>}
                   {(m.mode === 'offline_reference'||m.provider==='reference') && Boolean(m.sources?.length) && (
-                    <p className="mt-3 text-[10px] uppercase tracking-wider text-emerald-300">Academy reference</p>
+                    <p className="mt-3 text-[10px] uppercase tracking-wider text-emerald-300">Excerpt from the approved library</p>
                   )}
                 </div>
               </div>
@@ -530,7 +562,12 @@ export default function RedPlanetAIPage() {
           {showLatest&&<button type="button" onClick={latest} className="mx-auto mb-2 rounded-full border border-white/20 bg-black/70 px-4 py-1.5 text-xs text-white hover:border-neonCyan">↓ Latest reply</button>}
           <div className="max-h-[40%] overflow-y-auto border-t border-white/10 px-4 py-3 bg-obsidian/90">
             {error&&<p role="alert" className="mb-2 text-xs text-red-300">{error}</p>}
-            <div className="flex flex-wrap items-center gap-2">
+            {authenticated&&voice.message&&<p role="status" className="mb-2 text-xs text-amber-200">{voice.message}</p>}
+            {voice.active?<div className="flex items-center justify-between gap-3">
+              <p role="status" className="flex items-center gap-2 text-sm text-neonCyan"><span className="size-2 animate-pulse rounded-full bg-current"/>{voice.label}</p>
+              <button type="button" onClick={voice.end} className="shrink-0 rounded-xl bg-marsRed px-4 py-3 text-sm font-semibold">{voice.phase==='reading'?'Stop reading':'End voice'}</button>
+            </div>:<div className="flex flex-wrap items-center gap-2">
+              {authenticated&&voice.support?.call&&<button type="button" disabled={!voiceReady} aria-describedby="voice-privacy" onClick={()=>{setError(null);voice.start();}} className="rounded-lg bg-neonCyan/15 px-3 py-2 text-xs font-semibold text-neonCyan disabled:opacity-40">Start voice</button>}
               <input ref={filePicker} type="file" accept=".txt,.md,.markdown,.csv,.json,.mp3,.wav,.m4a,.mp4,.webm" className="hidden" onChange={event=>{
                 const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void uploadAttachment(file);
               }}/>
@@ -556,7 +593,12 @@ export default function RedPlanetAIPage() {
                 <span className="text-xs text-neutral-300">Local preview · image excluded from chat history</span>
                 <button type="button" className="rounded-lg border border-white/15 px-3 py-2 text-xs" disabled={busy} onClick={()=>{setPhoto(null);setMediaConsent(false);setError(null);}}>Remove image</button>
               </>}
-            </div>
+            </div>}
+            {authenticated&&voice.support&&!voice.active&&<p id="voice-privacy" className="mt-2 text-xs leading-relaxed text-neutral-400">
+              {!voice.support.call?'Voice calls unavailable in this browser. Type a question'+(voice.support.read?' or use Read aloud.':'.')
+                :busy?'Voice will be available after this step.':!voiceReady?'To start voice, finish your draft and turn off web search.'
+                :'Start voice turns on your mic. Your browser may process speech online. Each turn automatically sends and saves the transcript in this chat, reads the reply and listens again. '+(aiMode==='model'?'Questions go to '+providerName+' and count toward your limit.':'Uses Quick answers only.')}
+            </p>}
             {(photo||hasMedia)&&<div className="mt-3 text-xs text-neutral-300">
               {storageOnly?'Audio over 12 MiB can be saved in Quick answers. For model analysis, use a smaller clip.':aiMode==='reference'?(photo?<button type="button" disabled={busy} onClick={()=>setAiMode('model')} className="text-neonCyan underline">Choose Ask anything to share with {providerName}</button>
                 :mediaAvailable?<button type="button" disabled={busy} onClick={()=>setAiMode('model')} className="text-neonCyan underline">Choose Ask anything to analyze this clip with {providerName}</button>:'Quick answers only saves the file. Audio and video analysis are unavailable.')
@@ -577,15 +619,15 @@ export default function RedPlanetAIPage() {
                 if(pasted){e.preventDefault();if(!web)void attachPhoto(pasted);}
               }}
               maxLength={8000}
-              disabled={!sessionReady || !authenticated || loading || historyBusy}
+              disabled={inputDisabled||voice.active}
               placeholder={photo?'What would you like to know about this image?':aiMode==='model'?'Ask a question, draft a plan or analyze a document…':'Enter a calculation or ask about Red Planet…'}
               rows={2}
               className="min-w-0 flex-1 resize-none bg-deepSpace border border-white/10 rounded-2xl px-4 py-3 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-neonCyan/50"
             />
             <button
               type="button"
-              onClick={loading?()=>pending.current?.abort():sendMessage}
-              disabled={!loading&&noSend}
+              onClick={loading?()=>pending.current?.abort():()=>void sendMessage()}
+              disabled={voice.active||(!loading&&noSend)}
               className="bg-neonCyan hover:bg-neonCyan/80 disabled:opacity-40 disabled:cursor-not-allowed text-deepSpace font-bold px-4 sm:px-6 py-4 rounded-2xl text-xs uppercase tracking-wider transition-all shadow-cyan"
             >
               {loading?'Stop':'Send'}
@@ -596,8 +638,12 @@ export default function RedPlanetAIPage() {
           <a href="/account" className="underline text-neonCyan">Open account sign-in</a> to save your conversations.
         </p>}
         <div className="rounded-xl border border-white/10 p-4">
-          <button type="button" className="text-sm font-semibold" aria-expanded={libraryOpen} onClick={()=>setLibraryOpen(v=>!v)}>Voice, files & research {libraryOpen?'−':'+'}</button>
+          <button type="button" className="text-sm font-semibold" aria-expanded={libraryOpen} onClick={()=>setLibraryOpen(v=>!v)}>Voice, files, research & billing {libraryOpen?'−':'+'}</button>
           {libraryOpen&&<div className="mt-3 space-y-2 text-sm text-neutral-400">
+            {authenticated&&<MembershipBillingProvider>
+              <MembershipBillingStatus compact/>
+              <TranscriptOption member={tier!=='free'} disabled={messages.length<2||locked} download={()=>exportConversation(true)}/>
+            </MembershipBillingProvider>}
             <p>Record up to {voiceClock(limits.voice)}. Attach up to three private files including one audio or video clip. Your limits per file are {limits.text/MIB} MiB for text, {limits.audio/MIB} MiB for audio and 6 MiB for video. Analysis uses relevant excerpts from TXT, Markdown, JSON or CSV files and accepts up to 12 MiB of audio. Removing a file from your question leaves it in private storage.</p>
             <p>On Pro, attach or paste one JPEG, PNG or WebP image up to 12 MiB. Your browser makes a smaller copy before sharing. The image stays out of your saved chat, but the question and reply are saved.</p>
             <p>Analyzing media requires a compatible model and your permission. Video analysis covers up to the first 30 seconds. {webAvailable?'Enable web search for one standalone text question at a time.':'Live web search is unavailable on this account.'}</p>

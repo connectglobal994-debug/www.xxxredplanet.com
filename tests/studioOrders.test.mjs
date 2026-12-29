@@ -52,7 +52,7 @@ test('only a signed-in artist can use the preview and no legacy free submission 
  try{assert.equal((await studio.POST(req(manifest()))).status,503);}
  finally{process.env.VERCEL_ENV='preview';}
 });
-test('mocked signed upload, private save, history and deliberate submission without charging',async t=>{
+test('mocked signed upload, private save, history and rejection of unpaid rehearsal',async t=>{
  const m=manifest('double',10);
  const track=m.albums[0].tracks[0];
  let submitted=false,saved=false;
@@ -90,8 +90,8 @@ test('mocked signed upload, private save, history and deliberate submission with
  const result=await (await studio.GET(req())).json();
  assert.equal(result.orders[0].songs,20);assert.equal(JSON.stringify(result).includes(track.path),false);
  assert.equal((await studio.POST(req({id:m.id,action:'rehearse',paid:true}))).status,400);
- assert.deepEqual(await (await studio.POST(req({id:m.id,action:'rehearse'}))).json(),{submitted:true,paid:false});
- assert.equal(submitted,true);
+ assert.equal((await studio.POST(req({id:m.id,action:'rehearse'}))).status,400);
+ assert.equal(submitted,false);
 });
 
 test('legacy billing links match the server price book',async ()=>{

@@ -1,5 +1,7 @@
 'use client';
 
+import StudioBilling from '@/components/billing/StudioBilling';
+import { MembershipBillingStatus } from '@/components/billing/StripeTestButton';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { RESEND_COOLDOWN_KEY, retryDeadline, restoredRetryDeadline, emailErrorKind } from '@/lib/accountEmailRetry';
 
@@ -382,6 +384,8 @@ export default function AccountPage() {
               </button>
             </form>
 
+            <MembershipBillingStatus/>
+            <StudioBilling key={identity.user?.id}/>
             <a href="/membership" className="block rounded-xl border border-white/15 px-5 py-3 text-center text-sm font-semibold">Membership & billing</a>
             <a href={workspaceHref(identity)} className="block rounded-xl bg-marsRed px-5 py-3 text-center text-sm font-semibold">
               {identity.isAdministrator ? 'Open Control Center' : 'Open my workspace'}

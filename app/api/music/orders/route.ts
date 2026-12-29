@@ -8,7 +8,7 @@ import {TEST_DB_HOST} from '@/lib/stripeSandboxRules';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 type Saved=StudioOrder & {manifest:Manifest};
-const fields='id,pack,cents,status,created_at,manifest';
+const fields='id,pack,cents,status,created_at,manifest,advance,redeemed_by';
 const table='rp_studio_orders';
 const disabled=()=>reply({error:'The Studio is unavailable. Keep your selection and try again.'},503);
 const requestOptions=()=>({signal:AbortSignal.timeout(14000)});
@@ -22,13 +22,15 @@ export async function GET(req:NextRequest){
   if(!user)return reply({error:'Sign in to open your studio.'},401);
   if(!preview())return disabled();
   try{
-    const [orders,artist]=await Promise.all([
+    const [recent,credits,artist]=await Promise.all([
       supabaseAdmin<Saved[]>(table+'?select='+fields+'&user_id=eq.'+user+'&order=created_at.desc&limit=50',requestOptions()),
+      supabaseAdmin<Saved[]>(table+'?select='+fields+'&user_id=eq.'+user+'&advance=eq.true&redeemed_by=is.null&status=in.(draft,checkout,pending,test_paid)',requestOptions()),
       profile(user)
     ]);
-    const config=getStripeTestConfig();
+    const orders=[...new Map([...credits,...recent].map(o=>[o.id,o])).values()];
+    const config=getStripeTestConfig(req.nextUrl.origin);
     return reply({artist,preview:true,checkout:!!config&&config.allowed.includes(user)&&config.siteOrigin===req.nextUrl.origin,
-      orders:orders.map(({id,pack,cents,status,created_at,manifest})=>({id,pack,cents,status,created_at,
+      orders:orders.map(({id,pack,cents,status,created_at,manifest,advance,redeemed_by})=>({id,pack,cents,status,created_at,advance,used:!!redeemed_by,
         titles:manifest.albums.map(a=>a.title),songs:manifest.albums.reduce((n,a)=>n+a.tracks.length,0)}))});
   }catch{return disabled();}
 }
@@ -55,21 +57,14 @@ export async function POST(req:NextRequest){
   finally{reader.releaseLock();}
   if(!data||!studioId(data.id))return reply({error:'Choose a valid release.'},400);
   try{
-    if(data.action==='rehearse'||data.action==='discard'){
+    if(data.action==='discard'){
       if(Object.keys(data).length!==2)return reply({error:'Invalid action.'},400);
-      const where=table+'?id=eq.'+data.id+'&user_id=eq.'+user+'&status=eq.draft&session_id=is.null&select='+fields;
-      const discard=data.action==='discard';
-      const rows=await supabaseAdmin<Saved[]>(where,{...requestOptions(),
-        ...(discard?{method:'DELETE',headers:{Prefer:'return=representation'}}:{})});
+      const where=table+'?id=eq.'+data.id+'&user_id=eq.'+user+'&advance=eq.false&status=eq.draft&session_id=is.null&select='+fields;
+      const rows=await supabaseAdmin<Saved[]>(where,{...requestOptions(),method:'DELETE',headers:{Prefer:'return=representation'}});
       const order=rows[0];
       if(!order)return reply({error:'Draft unavailable or already sent. Refresh the studio.'},409);
-      if(discard){
-        const paths=order.manifest.albums.flatMap(a=>[...a.tracks.map(t=>t.path),...(a.art?[a.art]:[])]);
-        return reply({removed:true,paths});
-      }
-      const queued=await supabaseAdmin<boolean>('rpc/rp_finish_studio',{method:'POST',...requestOptions(),body:JSON.stringify({
-        p_order:order.id,p_user:user,p_state:'rehearsal',p_event:'preview_'+order.id,p_session:null,p_intent:null})});
-      return queued?reply({submitted:true,paid:false}):reply({error:'Refresh to confirm this submission.'},409);
+      const paths=order.manifest.albums.flatMap(a=>[...a.tracks.map(t=>t.path),...(a.art?[a.art]:[])]);
+      return reply({removed:true,paths});
     }
     let manifest:Manifest;
     try{manifest=parseOrder(data,user);}catch(e){return reply({error:e instanceof Error?e.message:'Invalid release.'},400);}

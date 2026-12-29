@@ -24,6 +24,7 @@ function mock(t,role='administrator'){
   if(u.pathname==='/rest/v1/user_roles')return Response.json([{role}]);
   if(u.pathname==='/rest/v1/rp_ai_knowledge'||u.pathname==='/rest/v1/rp_training_materials'){
    writes.push({url:u,method:options.method,body:options.body?JSON.parse(options.body):null});
+   if(!options.method||options.method==='GET')return Response.json([]);
    return options.method==='PATCH'?Response.json([{id:userId,status:'published'}]):new Response(null,{status:201});
   }
   throw Error('Unexpected fetch');
@@ -63,4 +64,19 @@ test('academy import must link to a real course and publish only team-visible re
  assert.equal((await academy.PATCH(request('academy/materials','PATCH',{id:userId,published:true}))).status,400);
  assert.equal((await academy.PATCH(request('academy/materials','PATCH',{id:userId,published:true,confirmAudience:true}))).status,200);
  assert.equal(writes[1].url.searchParams.get('visibility'),'eq.team');
+});
+
+test('draft review requires an administrator and searches with PostgREST web search syntax',async t=>{
+ const calls=mock(t);
+ const requestUrl='ai/knowledge?status=draft&q=album+pricing';
+ assert.equal((await knowledge.GET(request(requestUrl,'GET'))).status,200);
+ assert.equal(calls[0].url.searchParams.get('search_vector'),'wfts(english).album OR pricing');
+ assert.equal(calls[0].url.searchParams.get('status'),'eq.draft');
+ assert.equal(calls[0].url.searchParams.get('select').includes('body'),false);
+});
+test('members cannot list or review unpublished material',async t=>{
+ const calls=mock(t,'member');
+ assert.equal((await knowledge.GET(request('ai/knowledge?status=draft','GET'))).status,403);
+ assert.equal((await knowledge.GET(request('ai/knowledge?id='+userId,'GET'))).status,403);
+ assert.equal(calls.length,0);
 });

@@ -1,15 +1,22 @@
 import {NextRequest} from 'next/server';
 import {getAuthenticatedUserId} from '@/lib/supabaseUser';
 import {stripeJson,getStripeTestConfig,attemptByUser} from '@/lib/stripeSandbox';
+import {verifyTestMembership} from '@/lib/testMembership';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
+
 export async function GET(req:NextRequest){
   const user=await getAuthenticatedUserId(req);
-  const config=getStripeTestConfig();
-  if(!user)return stripeJson({authenticated:false,configured:!!config,eligible:false,testMode:true},200);
-  if(!config||!config.allowed.includes(user))return stripeJson({authenticated:true,configured:!!config,eligible:false,testMode:true});
+  const config=getStripeTestConfig(req.nextUrl.origin);
+  const base={authenticated:!!user,configured:!!config,eligible:false,testMode:true,attempt:null,testAccess:null};
+  if(!user||!config||req.nextUrl.origin!==config.siteOrigin||!config.allowed.includes(user))return stripeJson(base);
   try{
     const a=await attemptByUser(user);
-    return stripeJson({authenticated:true,configured:true,eligible:true,testMode:true,attempt:a?{plan:a.plan_code,status:a.status,hasSession:!!a.session_id}:null});
-  }catch{return stripeJson({authenticated:true,configured:false,eligible:false,testMode:true,error:'Test billing storage is unavailable'},503);}
+    if(!a)return stripeJson({...base,eligible:true});
+    if(a.user_id!==user||config.prices[a.plan_code]!==a.price_id)throw new Error('Mismatched test checkout');
+    const {status,testAccess}=await verifyTestMembership(config.secret,a,config.siteOrigin);
+    return stripeJson({...base,eligible:true,attempt:{plan:a.plan_code,status,hasSession:!!a.session_id},testAccess});
+  }catch{
+    return stripeJson({...base,error:'Could not verify your test payment. Check again before retrying checkout.'},503);
+  }
 }
