@@ -1,5 +1,6 @@
 'use client';
 
+import CampaignPlanner from '@/components/collaborations/CampaignPlanner';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 
 type Platform = { platform: string; display_name: string; integration_status: string; supports_publishing: boolean; supports_inbox: boolean; notes: string };
@@ -88,6 +89,7 @@ export default function SocialConnectionsPage() {
       <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5"><p className="text-2xl font-semibold">{queue.length}</p><p className="mt-1 text-xs text-neutral-500">Items in approval queue</p></div>
     </section>
 
+    {signedIn && <CampaignPlanner accounts={accounts} onQueue={refresh}/> }
     <section className="mt-8">
       <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] uppercase tracking-widest text-neonCyan">Provider registry</p><h2 className="mt-1 text-2xl font-semibold">Connection availability</h2></div><span className="text-xs text-neutral-500">Official APIs only · no password collection</span></div>
       <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">

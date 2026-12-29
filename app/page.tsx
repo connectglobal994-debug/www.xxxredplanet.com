@@ -16,7 +16,7 @@ const primaryDestinations = [
 const secondaryDestinations = [
   { title: 'Creative rooms', href: '/music.html#studios' },
   { title: 'Submit music', href: '/music/submit' },
-  { title: 'Artists & collaborators', href: '/collaborations.html' },
+  { title: 'Artists & collaborators', href: '/collaborations' },
   { title: 'IT & Control Center', href: '/control-center' },
   { title: 'Automation', href: '/automations' },
   { title: 'Team OS', href: '/team-portal.html' },
@@ -105,7 +105,7 @@ export default function HomePage() {
           </div>
           <div className="flex flex-col justify-center gap-3">
             <Link href="/music/submit" className="rounded-full bg-[#f05a39] px-5 py-3.5 text-center text-sm font-bold text-[#100807] hover:bg-[#ff795a]">Submit your music</Link>
-            <Link href="/collaborations.html" className="rounded-full border border-white/25 px-5 py-3.5 text-center text-sm font-semibold hover:bg-white/5">Collaborate with Red Planet</Link>
+            <Link href="/collaborations" className="rounded-full border border-white/25 px-5 py-3.5 text-center text-sm font-semibold hover:bg-white/5">Collaborate with Red Planet</Link>
           </div>
         </section>
 

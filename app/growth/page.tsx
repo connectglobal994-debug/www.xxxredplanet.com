@@ -55,9 +55,9 @@ export default function GrowthPage() {
           {[
             ['Music Studio','From $'+PACKS.single.cents/100+' USD','One single, one album or two albums. Each album can have up to '+PACKS.album.max+' songs. Publication requires editorial approval.','/music/submit','Compare submission fees'],
             ['Music feedback','$10 USD · one time','Optional written feedback on one submitted track. No promises of placement, streams or promotion.','/music/submit','View track submissions'],
-            ['Music campaigns','By quotation','Plan a release, define a listener audience and request a campaign budget.','/collaborations.html','Plan a release'],
+            ['Music campaigns','By quotation','Plan a release, define a listener audience and request a campaign budget.','/collaborations?source=growth#inquiry','Plan a release'],
             ['Brand growth','By quotation','Choose channels and brief the team on your campaign. Advertising spend is agreed separately.','#connection-planner','Build a brief'],
-            ['Project partnerships','By quotation','Pitch your project, contributors and timeline.','/collaborations.html','Propose a collaboration'],
+            ['Project partnerships','By quotation','Pitch your project, contributors and timeline.','/collaborations?source=growth#inquiry','Propose a collaboration'],
             ['Careers','Free to apply','Browse opportunities and manage your applications.','/jobs','View openings'],
             ['Membership','Free · $20 · $42','Compare monthly USD plans and AI usage allowances.','/membership','Compare plans'],
           ].map(([name,price,detail,href,cta]) => <article key={name} className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.03] p-5">
