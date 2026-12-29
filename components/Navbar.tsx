@@ -223,7 +223,7 @@ export default function Sidebar() {
         </Link>
 
         <Link
-          href="/invest"
+          href="/collaborations"
           onClick={() => setMobileOpen(false)}
           className="btn btn-primary w-full py-3 text-xs uppercase font-bold tracking-widest rounded-xl text-center shadow-mars block"
         >

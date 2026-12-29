@@ -384,6 +384,15 @@ export default function AccountPage() {
               </button>
             </form>
 
+            <section className="space-y-2 rounded-xl border border-white/15 p-4 text-sm">
+              <h2 className="font-semibold">Collaborations</h2>
+              <p className="text-xs text-neutral-300">Manage your public listing, proposals and song credits.</p>
+              <div className="flex flex-wrap gap-3 text-neonCyan underline">
+                <a href="/collaborations#mine">My proposals</a>
+                <a href="/collaborations#credits">Credit requests</a>
+                {identity.roles.some(r=>['administrator','platform_owner','editor','moderator'].includes(r))&&<a href="/collaborations#review">Review desk</a>}
+              </div>
+            </section>
             <MembershipBillingStatus/>
             <StudioBilling key={identity.user?.id}/>
             <a href="/membership" className="block rounded-xl border border-white/15 px-5 py-3 text-center text-sm font-semibold">Membership & billing</a>

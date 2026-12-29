@@ -29,6 +29,27 @@ export default function MusicHub({ listening = false }: { listening?: boolean })
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [focusId, setFocusId] = useState('');
   const [feedback, setFeedback] = useState('');
+  const [credits,setCredits]=useState<Record<string,{profileId:string;name:string;role:string}[]>>({});
+  useEffect(()=>{
+    const controller=new AbortController();
+    const ids=tracks.map(t=>t.id).filter(isMusicUUID);
+    async function refresh(){
+      const grouped:typeof credits={};
+      for(let n=0;n<ids.length;n+=80){
+        const response=await fetch('/api/music/credits?view=public&tracks='+ids.slice(n,n+80).join(','),{cache:'no-store',signal:controller.signal});
+        if(!response.ok)throw Error('Credit lookup failed');
+        const payload=await response.json();
+        for(const row of payload.credits){
+          if(isMusicUUID(row.trackId)&&isMusicUUID(row.profileId))(grouped[row.trackId]??=[]).push(row);
+        }
+      }
+      if(!controller.signal.aborted)setCredits(grouped);
+    }
+    const update=()=>{void refresh().catch(()=>{if(!controller.signal.aborted)setCredits({});});};
+    update();
+    window.addEventListener('focus',update);
+    return()=>{controller.abort();window.removeEventListener('focus',update);};
+  },[tracks]);
   const [manualLink, setManualLink] = useState('');
 
   useEffect(() => {
@@ -233,6 +254,10 @@ export default function MusicHub({ listening = false }: { listening?: boolean })
                 </button>
                 <button onClick={() => void share(track)} aria-label={'Share ' + track.title}>Share ↗</button>
               </div>
+              {!!credits[track.id]?.length&&<div className="col-span-full flex flex-wrap gap-x-4 gap-y-2 text-xs text-neutral-300">
+                {credits[track.id]?.map(c=><Link key={c.profileId+c.role} className="hover:underline break-words" href={'/collaborations?profile='+c.profileId+'#directory'}>
+                  {c.role} · <strong className="text-[#ff9f93]">{c.name} ↗</strong></Link>)}
+              </div>}
             </article>;
           })}
           {status==='ready'&&offset+80<total&&<button className={styles.more}
@@ -250,7 +275,7 @@ export default function MusicHub({ listening = false }: { listening?: boolean })
           </div>
           <div className={styles.resources}>
             <Link href="/growth#connection-planner"><strong>Promote a project ↗</strong><span>Plan a campaign for your release or brand, choose channels and request a quote.</span></Link>
-            <a href="/collaborations.html#inquiry"><strong>Find collaborators ↗</strong><span>Pitch a feature, co-production or licensing partnership to Red Planet.</span></a>
+            <a href="/collaborations?source=music#directory"><strong>Find collaborators ↗</strong><span>Pitch a feature, co-production or licensing partnership to Red Planet.</span></a>
           </div>
           <p>Preview prices in USD. Editorial approval required. Live charges and automated payouts are off.</p>
         </section>

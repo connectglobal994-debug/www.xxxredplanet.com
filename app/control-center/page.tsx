@@ -18,6 +18,7 @@ type Identity = {
 const initialChecks: Check[] = [
   { name: 'News & Media', endpoint: '/api/news', href: '/news', detail: 'Published news catalogue', status: 'checking' },
   { name: 'Jobs Marketplace', endpoint: '/api/jobs', href: '/jobs', detail: 'Public job listings', status: 'checking' },
+  { name: 'Collaborations', endpoint: '/api/collaborations?view=directory', href: '/collaborations#review', detail: 'Approved creator directory', status: 'checking' },
   { name: 'Social Network', endpoint: '/api/social/platforms', href: '/growth/connections', detail: 'Platform catalogue', status: 'checking' },
   { name: 'Music Catalogue', endpoint: '/api/tracks', href: '/listen', detail: 'Streaming catalogue', status: 'checking' },
   { name: 'Academy', endpoint: '/api/academy', href: '/academy', detail: 'Training records', status: 'checking' },
@@ -38,6 +39,8 @@ const departments = [
   { name: 'Jobs & Careers', href: '/jobs', desc: 'Opportunities, recruitment and applications', icon: '↗' },
   {name:'People & KPIs',href:'/operations/kpis',desc:'Assigned goals, measurable performance and progress review',icon:'▥'},
   {name:'Automation desk',href:'/automations',desc:'Workflow readiness, dry runs and approvals',icon:'⚡'},
+  {name:'Collaboration review',href:'/collaborations#review',desc:'Review proposals, reply privately and approve opted-in profiles',icon:'◎'},
+  {name:'Campaign planner',href:'/growth/connections#campaigns',desc:'Prepare campaigns for consenting collaborators',icon:'↗'},
   {name:'Growth Studio',href:'/growth/connections',desc:'Social connections and publishing approval queue',icon:'◎'},
   {name:'Trading Center',href:'/trading',desc:'Demo risk planning and verified telemetry',icon:'↗'},
   {name:'Academy',href:'/academy',desc:'Training lessons and saved completion records',icon:'▤'},

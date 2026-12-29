@@ -6,6 +6,7 @@ import {studioBilling,availableCredit,type StudioLibrary as Library} from '@/com
 import {PACKS,packs,studioId,type Pack} from '@/lib/studioOrder';
 import {musicExtension,musicMime,MUSIC_AUDIO_MAX,MUSIC_ARTWORK_MAX} from '@/lib/musicFormats';
 import MusicReviewCheckout from '@/components/billing/MusicReviewCheckout';
+import {CreditManager} from '@/components/collaborations/CreditInbox';
 import styles from './studio.module.css';
 
 type Song={id:string;file:File;title:string};
@@ -195,7 +196,7 @@ export default function MusicSubmissionPage(){
   const credit=availableCredit(library,pack);
   const reserved=library.orders.some(o=>o.advance&&!o.used&&o.pack===pack&&['draft','checkout','pending'].includes(o.status));
   return <main className={styles.root}><div className={styles.inner}>
-    <nav><Link href="/music">← Music Studio</Link><Link href="/membership">Pricing</Link></nav>
+    <nav><Link href="/music">← Music Studio</Link><Link href="/collaborations#credits">My track credits</Link><Link href="/membership">Pricing</Link></nav>
     <header><span>RED PLANET &nbsp; / &nbsp; ARTIST STUDIO</span><h1>Build your release<span>.</span></h1>
     <p>Start with the masters. Arrange your track list, add cover art and send your music for editorial review.</p></header>
     <div className={styles.choices}>{packs.map(k=><button type="button" key={k} aria-pressed={pack===k} disabled={busy||frozen} onClick={()=>pick(k)}>
@@ -231,6 +232,7 @@ export default function MusicSubmissionPage(){
             <button disabled={busy||count>0} onClick={()=>void run(()=>order(o.id,'checkout'))}>{o.status==='checkout'?'Resume checkout':'Pay'} · {money(o.cents)}</button>)}
         {['checkout','pending'].includes(o.status)&&library.checkout&&<button disabled={busy} onClick={()=>void run(()=>order(o.id,'verify'))}>Check payment</button>}
         {o.status==='draft'&&!o.advance&&<button disabled={busy} onClick={()=>void run(()=>order(o.id,'discard'))}>Discard</button>}
+        {!o.advance&&['draft','checkout','pending','test_paid'].includes(o.status)&&<CreditManager order={o.id}/>}
       </article>)}</section>}
     <form ref={form} onSubmit={e=>{e.preventDefault();const submit=(e.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='submit';void run(()=>save(submit));}}>
       <fieldset disabled={busy||frozen}><legend>01 &nbsp; Release details</legend>
@@ -259,7 +261,8 @@ export default function MusicSubmissionPage(){
         </article>)}
       </fieldset>)}
       <fieldset disabled={busy||frozen}><legend>Credits &amp; rights</legend>
-      <label>Contributors and release notes<textarea name="notes" maxLength={3000} placeholder="Artist credits, producers and notes for the editor"/></label>
+      <p>Save a draft or submit your release, then open <strong>Add or manage track credits</strong> under Studio orders to request confirmation from a <Link href="/collaborations" target="_blank" rel="noopener">listed collaborator ↗</Link>.</p>
+      <label>Private contributor and release notes<textarea name="notes" maxLength={3000} placeholder="Artist credits, producers and notes for the editor"/></label>
       <label>Samples and permissions<textarea name="disclosure" maxLength={1200} placeholder="Identify any third-party material and its clearance status"/></label>
       <label><input type="checkbox" name="rights" required/> I own or have permission to submit these recordings, samples and artwork.</label>
       <label><input type="checkbox" name="ai"/> I used AI in the creation or editing of this release.</label>

@@ -47,6 +47,8 @@ const nextConfig = {
 
   async redirects() {
     return [
+      { source: '/collaborations.html', destination: '/collaborations', permanent: false },
+      { source: '/admin-collaborations.html', destination: '/collaborations#review', permanent: false },
       { source: '/win-office.html', destination: '/office/win', permanent: false },
       { source: '/deblaq-office.html', destination: '/office/deblaq', permanent: false },
     ];

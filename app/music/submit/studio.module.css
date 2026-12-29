@@ -41,3 +41,13 @@
 @media(max-width:620px) {
  .root header {background:linear-gradient(0deg,#070509 0%,#070509bf 44%,transparent 90%),url('/studio-session.webp') 82% center / cover no-repeat #260913;padding-top:110px}
 }
+.creditManager { width:100%; min-width:0; background:#0d0c11; border:1px solid #ffffff1c; border-radius:14px; padding:12px 16px; }
+.creditManager summary { color:#ffb2a9; cursor:pointer; font-weight:650; }
+.creditManager[open] summary { margin-bottom:14px; }
+.creditForm { border-top:1px solid #ffffff22; padding-top:8px; }
+.creditForm select { display:block; color:#fff; border:1px solid #ffffff25; margin-top:6px; border-radius:10px; padding:10px; background:#19181f; width:100%; }
+.creditForm p { margin:12px 0; }
+.creditForm a { color:#ffafa4; text-decoration:underline; }
+.creditSearch { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; margin:4px 0 10px; }
+.creditSearch label { flex:1 1 180px; margin:0; }
+.creditSearch button { margin-bottom:10px; }

@@ -8,6 +8,7 @@ const items = [
   { title:'Academy & Training', detail:'Learning paths, training resources, assignments and AI Teacher foundations.', href:'/academy', tag:'LEARNING' },
   { title:'AI Workstation', detail:'AI assistants, knowledge tools and approved model access.', href:'/ai', tag:'INTELLIGENCE' },
   { title:'RED PLANET Trading Center', detail:'Python bot telemetry, demo/live account foundations and bot access.', href:'/trading', tag:'TRADING' },
+  { title:'Creator directory', detail:'Meet collaborators, manage proposals and confirm track credits.', href:'/collaborations', tag:'CREATORS' },
   { title:'Growth & Collaborations', detail:'Promotion campaigns, partnership pipeline and collaborator outreach.', href:'/growth/connections', tag:'NETWORK' },
   { title:'Marketing Operations', detail:'Campaign execution, social publishing readiness and performance.', href:'/growth', tag:'DISTRIBUTION' },
   { title:'Account & Access', detail:'Account security and personal workspace access.', href:'/account', tag:'SECURITY' },
